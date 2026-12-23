@@ -255,11 +255,18 @@ class VideoBufferLeft(IVideoBuffer):
         else:
             return self.__mapping[0]
 
-    def run(self):
+    def run(self, limit: int | None = None) -> None:
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be >= 1")
         if self.do_task():
             logger.debug("Attempting to start reader task in thread")
             start_frame = self.start_frame()
             end_frame = self.end_frame()
+            if limit is not None and start_frame is not None and end_frame is not None:
+                frame_ids = self.__mapping.frame_ids
+                idx_end = bisect.bisect_left(frame_ids, end_frame)
+                idx_start = max(0, idx_end - min(limit, self.buffersize) + 1)
+                start_frame = max(start_frame, frame_ids[idx_start])
             logger.debug(f"start_frame set to {start_frame}, end_frame set to {end_frame}")
 
             # O VideoBufferLeft é aberto para end_frame, então o 1o.

@@ -647,3 +647,101 @@ def test_readers_resize_raises_on_non_positive_size(synthetic_cap, reader_cls):
     with reader_cls(synthetic_cap, start=0, end=10, lazy=True) as reader:
         with pytest.raises(ValueError):
             reader.resize(0)
+
+
+@pytest.mark.parametrize(
+    ("limit", "step", "expected_buffered_ids"),
+    [
+        (1, 1, [0]),
+        (5, 1, [0, 1, 2, 3, 4]),
+        (3, 5, [0, 5, 10]),
+    ],
+    ids=["limit_1", "limit_5_step_1", "limit_3_step_5"],
+)
+def test_forward_reader_start_with_limit(synthetic_cap, limit, step, expected_buffered_ids):
+    """Pre-carrega exatamente limit frames no ForwardReader sem alterar buffersize_right."""
+    with ForwardReader(synthetic_cap, start=0, end=50, step=step, buffersize=10, lazy=True) as reader:
+        reader.start(limit=limit)
+        reader.buffer._buffer.wait_task()
+        reader.buffer._buffer.unqueue()
+        buffered_ids = [item[0] for item in reader.buffer._buffer._primary]
+        preserved_size = reader.buffersize_right
+        ret, _ = reader.read()
+        first_id = reader.frame_id
+
+    assert buffered_ids == expected_buffered_ids
+    assert preserved_size == 24
+    assert ret is True
+    assert first_id == 0
+
+
+@pytest.mark.parametrize(
+    ("limit", "step", "expected_buffered_ids"),
+    [
+        (1, 1, [49]),
+        (5, 1, [49, 48, 47, 46, 45]),
+        (3, 5, [45, 40, 35]),
+    ],
+    ids=["limit_1", "limit_5_step_1", "limit_3_step_5"],
+)
+def test_reverse_reader_start_with_limit(synthetic_cap, limit, step, expected_buffered_ids):
+    """Pre-carrega exatamente limit frames no ReverseReader sem alterar buffersize_left."""
+    with ReverseReader(synthetic_cap, start=0, end=50, step=step, buffersize=10, lazy=True) as reader:
+        reader.start(limit=limit)
+        reader.buffer._buffer.wait_task()
+        reader.buffer._buffer.unqueue()
+        buffered_ids = [item[0] for item in reader.buffer._buffer._primary]
+        preserved_size = reader.buffersize_left
+        ret, _ = reader.read()
+        first_id = reader.frame_id
+
+    assert buffered_ids == expected_buffered_ids
+    assert preserved_size == 72
+    assert ret is True
+    assert first_id == expected_buffered_ids[0]
+
+
+@pytest.mark.parametrize(
+    ("direction", "expected_ids"),
+    [
+        (Direction.FORWARD, [0, 1, 2, 3, 4]),
+        (Direction.REVERSE, [49, 48, 47, 46, 45]),
+    ],
+    ids=["forward_active_only", "reverse_active_only"],
+)
+def test_video_reader_start_with_limit_preloads_only_active_direction(
+    synthetic_cap, direction, expected_ids
+):
+    """Pre-carrega apenas limit frames na direcao ativa do VideoReader mantendo master vazio."""
+    with VideoReader(
+        synthetic_cap,
+        start=0,
+        end=50,
+        direction=direction,
+        buffersize=10,
+        lazy=True,
+    ) as reader:
+        reader.start(limit=5)
+        reader.servant._buffer.wait_task()
+        reader.servant._buffer.unqueue()
+        servant_ids = [item[0] for item in reader.servant._buffer._primary]
+        master_len = len(reader.master)
+        right_size = reader.buffersize_right
+        left_size = reader.buffersize_left
+
+    assert servant_ids == expected_ids
+    assert master_len == 0
+    assert right_size == 24
+    assert left_size == 72
+
+
+@pytest.mark.parametrize(
+    "reader_cls",
+    [ForwardReader, ReverseReader, VideoReader],
+    ids=["forward_reader", "reverse_reader", "video_reader"],
+)
+def test_readers_start_raises_on_non_positive_limit(synthetic_cap, reader_cls):
+    """Levanta ValueError ao chamar start com limit menor que 1."""
+    with reader_cls(synthetic_cap, start=0, end=10, lazy=True) as reader:
+        with pytest.raises(ValueError):
+            reader.start(limit=0)

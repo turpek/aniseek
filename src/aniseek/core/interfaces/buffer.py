@@ -44,7 +44,7 @@ class IVideoBuffer(ABC):
         ...
 
     @abstractmethod
-    def run(self) -> None:
+    def run(self, limit: int | None = None) -> None:
         """Inicia uma tarefa de decodificação se elegível."""
         ...
 
@@ -132,7 +132,7 @@ class IFakeVideoBuffer(IVideoBuffer):
     def set_frame_id(self) -> None:
         pass
 
-    def run(self) -> None:
+    def run(self, limit: int | None = None) -> None:
         pass
 
     def clear(self) -> None:
