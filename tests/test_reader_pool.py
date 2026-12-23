@@ -183,38 +183,41 @@ def test_reader_pool_clear_and_close(synthetic_cap):
     ],
     ids=["radius_0_only_center", "radius_2_symmetric_window", "radius_5_clamped_bounds"],
 )
-def test_reader_pool_compact_keeps_window_and_clears_all_readers(
+def test_reader_pool_compact_keeps_window_only_in_proxy_cache_and_buffer(
     synthetic_cap, radius, expected_cached_ids
 ):
-    """Mantem apenas frames dentro do raio ao redor do proxy e limpa todos os leitores."""
+    """Mantem apenas frames no raio do cache do proxy, limpa seu buffer e preserva os demais leitores."""
     pool = ReaderPool(maxsize=50)
     r1 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=10)
-    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=10)
-    for _ in range(6):
-        r1.read()
-    _ = list(r2)
+    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=20, end=30)
+    _ = list(r1)
+    r1.set_frame(5)
+    r1.read()
+    r2.read()
+    r2_cache_before = list(pool._cache[r2._reader].keys())
 
     pool.compact(r1, radius)
-    cached_ids = sorted(fid for cache in pool._cache.values() for fid in cache)
+    r1_cached_ids = list(pool._cache[r1._reader].keys())
+    r2_cached_ids = list(pool._cache[r2._reader].keys())
     r1_buf_right_len = len(r1._reader.buf_right)
     r1_buf_left_len = len(r1._reader.buf_left)
     r2_buf_len = len(r2._reader.buffer)
     pool.close()
 
-    assert cached_ids == expected_cached_ids
+    assert r1_cached_ids == expected_cached_ids
+    assert r2_cached_ids == r2_cache_before
     assert r1_buf_right_len == 0
     assert r1_buf_left_len == 0
-    assert r2_buf_len == 0
+    assert r2_buf_len > 0
 
 
 def test_reader_pool_compact_resumes_forward_and_reverse_seamlessly(synthetic_cap):
     """Retoma leitura direta e reversa com cache hit na janela e ressincronizacao no miss."""
     pool = ReaderPool(maxsize=50)
     r1 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=15)
-    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=15)
-    for _ in range(6):
-        r1.read()
-    _ = list(r2)
+    _ = list(r1)
+    r1.set_frame(5)
+    r1.read()
 
     pool.compact(r1, radius=1)
     r1.read()
@@ -240,13 +243,12 @@ def test_reader_pool_compact_with_step_uses_mapper_neighbors(synthetic_cap):
     """Preserva X vizinhos no FrameMapper quando o leitor utiliza step maior que 1."""
     pool = ReaderPool(maxsize=50)
     r1 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=30, step=5)
-    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=30, step=5)
-    for _ in range(3):
-        r1.read()
-    _ = list(r2)
+    _ = list(r1)
+    r1.set_frame(10)
+    r1.read()
 
     pool.compact(r1, radius=1)
-    cached_ids = sorted(fid for cache in pool._cache.values() for fid in cache)
+    cached_ids = list(pool._cache[r1._reader].keys())
     pool.close()
 
     assert cached_ids == [5, 10, 15]
@@ -255,13 +257,12 @@ def test_reader_pool_compact_with_step_uses_mapper_neighbors(synthetic_cap):
 def test_reader_pool_compact_uses_set_frame_cursor_before_read(synthetic_cap):
     """Utiliza a posicao de set_frame como centro quando compact e chamado antes de read."""
     pool = ReaderPool(maxsize=50)
-    r1 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=10)
-    r2 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=10)
+    r1 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=10)
     _ = list(r1)
-    r2.set_frame(4)
+    r1.set_frame(4)
 
-    pool.compact(r2, radius=1)
-    cached_ids = sorted(fid for cache in pool._cache.values() for fid in cache)
+    pool.compact(r1, radius=1)
+    cached_ids = list(pool._cache[r1._reader].keys())
     pool.close()
 
     assert cached_ids == [3, 4, 5]
