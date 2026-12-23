@@ -109,8 +109,8 @@ class BaseVideoReader(ABC):
         self.frame_ids = list(range(start, end))
         self.mapping.set_mapping(self.frame_ids, self.total_frames, [])
 
-    def start(self) -> None:
-        """Inicia explicitamente a coleta de frames em background caso em modo lazy."""
+    def start(self, limit: int | None = None) -> None:
+        """Start background frame collection, optionally capped to limit frames."""
         pass
 
     @abstractmethod
@@ -211,10 +211,12 @@ class ForwardReader(BaseVideoReader):
     def is_reverse(self) -> bool:
         return False
 
-    def start(self) -> None:
-        """Inicia a coleta de frames em segundo plano."""
+    def start(self, limit: int | None = None) -> None:
+        """Start forward background frame collection, optionally capped to limit frames."""
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be >= 1")
         if len(self.frame_ids) > 0:
-            self.buffer.run()
+            self.buffer.run(limit=limit)
 
     @property
     def is_task_complete(self) -> bool:
@@ -298,10 +300,12 @@ class ReverseReader(BaseVideoReader):
     def is_reverse(self) -> bool:
         return True
 
-    def start(self) -> None:
-        """Inicia a coleta reversa de frames em segundo plano."""
+    def start(self, limit: int | None = None) -> None:
+        """Start reverse background frame collection, optionally capped to limit frames."""
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be >= 1")
         if len(self.frame_ids) > 0:
-            self.buffer.run()
+            self.buffer.run(limit=limit)
 
     @property
     def is_task_complete(self) -> bool:
@@ -400,10 +404,12 @@ class VideoReader(BaseVideoReader):
     def __contains__(self, frame_id: int) -> bool:
         return frame_id in self.servant
 
-    def start(self) -> None:
-        """Inicia a coleta de frames em segundo plano."""
+    def start(self, limit: int | None = None) -> None:
+        """Start active-direction background frame collection, optionally capped to limit frames."""
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be >= 1")
         if len(self.frame_ids) > 0:
-            self.servant.run()
+            self.servant.run(limit=limit)
 
     @classmethod
     def from_default(

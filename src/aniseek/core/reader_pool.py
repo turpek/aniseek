@@ -142,6 +142,21 @@ class ReaderProxy:
     def clear(self) -> None:
         self._reader.clear()
 
+    def start(self, limit: int | None = None) -> None:
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be >= 1")
+        if self._sync.is_complete:
+            return
+        target_id = self._sync.servant[0]
+        if target_id not in self._reader:
+            seek_id = (
+                self._sync._right[0]
+                if len(self._sync._right) > 0
+                else self._reader.mapping.frame_ids[-1] + 1
+            )
+            self._reader.set_frame(seek_id)
+        self._reader.start(limit=limit)
+
     def resize(self, *args: Any, **kwargs: Any) -> None:
         self._reader.resize(*args, **kwargs)
 

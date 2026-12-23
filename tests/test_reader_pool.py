@@ -301,3 +301,58 @@ def test_reader_proxy_delegates_resize(synthetic_cap):
 
     assert right_size == 50
     assert left_size == 150
+
+
+def test_reader_proxy_start_with_limit_after_set_frame(synthetic_cap):
+    """Sincroniza o leitor e pre-carrega exatamente limit frames a partir de set_frame."""
+    pool = ReaderPool(maxsize=50)
+    proxy = pool.get_reader(VideoReader, synthetic_cap, start=0, end=50, buffersize=10)
+    proxy.set_frame(20)
+
+    proxy.start(limit=4)
+    proxy._reader.servant._buffer.wait_task()
+    proxy._reader.servant._buffer.unqueue()
+    buffered_ids = [item[0] for item in proxy._reader.servant._buffer._primary]
+    ret, _ = proxy.read()
+    first_id = proxy.frame_id
+    pool.close()
+
+    assert buffered_ids == [20, 21, 22, 23]
+    assert ret is True
+    assert first_id == 20
+
+
+def test_reader_proxy_start_with_limit_in_reverse(synthetic_cap):
+    """Sincroniza o leitor em modo reverso e pre-carrega exatamente limit frames."""
+    pool = ReaderPool(maxsize=50)
+    proxy = pool.get_reader(
+        VideoReader,
+        synthetic_cap,
+        start=0,
+        end=50,
+        direction=Direction.REVERSE,
+        buffersize=10,
+    )
+    proxy.set_frame(20)
+
+    proxy.start(limit=4)
+    proxy._reader.servant._buffer.wait_task()
+    proxy._reader.servant._buffer.unqueue()
+    buffered_ids = [item[0] for item in proxy._reader.servant._buffer._primary]
+    ret, _ = proxy.read()
+    first_id = proxy.frame_id
+    pool.close()
+
+    assert buffered_ids == [19, 18, 17, 16]
+    assert ret is True
+    assert first_id == 19
+
+
+def test_reader_proxy_start_raises_on_non_positive_limit(synthetic_cap):
+    """Levanta ValueError ao informar limit menor que 1 em ReaderProxy.start."""
+    pool = ReaderPool(maxsize=20)
+    proxy = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=10)
+
+    with pytest.raises(ValueError):
+        proxy.start(limit=0)
+    pool.close()

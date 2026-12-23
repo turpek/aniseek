@@ -239,11 +239,21 @@ class VideoBufferRight(IVideoBuffer):
             return self.__calc_frame(self.__frame_id + 1)
         return self.__mapping[0]
 
-    def run(self):
+    def run(self, limit: int | None = None) -> None:
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be >= 1")
         if self.do_task():
             logger.debug("Attempting to start reader task in thread")
             start_frame = self.start_frame()
             end_frame = self.end_frame()
+            if limit is not None and start_frame is not None and end_frame is not None:
+                frame_ids = self.__mapping.frame_ids
+                idx_start = bisect.bisect_left(frame_ids, start_frame)
+                idx_end = min(
+                    len(frame_ids) - 1,
+                    idx_start + min(limit, self.buffersize) - 1,
+                )
+                end_frame = min(end_frame, frame_ids[idx_end])
             logger.debug(f"start_frame set to {start_frame}, end_frame set to {end_frame}")
 
             mapping = self.__mapping.get_mapping()
