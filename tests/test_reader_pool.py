@@ -172,3 +172,118 @@ def test_reader_pool_clear_and_close(synthetic_cap):
     assert hit_before_clear is True
     assert hit_after_clear is False
     assert len(pool._cache) == 0
+
+
+@pytest.mark.parametrize(
+    ("radius", "expected_cached_ids"),
+    [
+        (0, [5]),
+        (2, [3, 4, 5, 6, 7]),
+        (5, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    ],
+    ids=["radius_0_only_center", "radius_2_symmetric_window", "radius_5_clamped_bounds"],
+)
+def test_reader_pool_compact_keeps_window_and_clears_all_readers(
+    synthetic_cap, radius, expected_cached_ids
+):
+    """Mantem apenas frames dentro do raio ao redor do proxy e limpa todos os leitores."""
+    pool = ReaderPool(maxsize=50)
+    r1 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=10)
+    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=10)
+    for _ in range(6):
+        r1.read()
+    _ = list(r2)
+
+    pool.compact(r1, radius)
+    cached_ids = sorted(fid for cache in pool._cache.values() for fid in cache)
+    r1_buf_right_len = len(r1._reader.buf_right)
+    r1_buf_left_len = len(r1._reader.buf_left)
+    r2_buf_len = len(r2._reader.buffer)
+    pool.close()
+
+    assert cached_ids == expected_cached_ids
+    assert r1_buf_right_len == 0
+    assert r1_buf_left_len == 0
+    assert r2_buf_len == 0
+
+
+def test_reader_pool_compact_resumes_forward_and_reverse_seamlessly(synthetic_cap):
+    """Retoma leitura direta e reversa com cache hit na janela e ressincronizacao no miss."""
+    pool = ReaderPool(maxsize=50)
+    r1 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=15)
+    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=15)
+    for _ in range(6):
+        r1.read()
+    _ = list(r2)
+
+    pool.compact(r1, radius=1)
+    r1.read()
+    hit_fwd_id = r1.frame_id
+    buf_len_after_hit = len(r1._reader.buf_right)
+    r1.read()
+    miss_fwd_id = r1.frame_id
+
+    r1.rewind()
+    rev_ids = []
+    for _ in range(5):
+        r1.read()
+        rev_ids.append(r1.frame_id)
+    pool.close()
+
+    assert hit_fwd_id == 6
+    assert buf_len_after_hit == 0
+    assert miss_fwd_id == 7
+    assert rev_ids == [7, 6, 5, 4, 3]
+
+
+def test_reader_pool_compact_with_step_uses_mapper_neighbors(synthetic_cap):
+    """Preserva X vizinhos no FrameMapper quando o leitor utiliza step maior que 1."""
+    pool = ReaderPool(maxsize=50)
+    r1 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=30, step=5)
+    r2 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=30, step=5)
+    for _ in range(3):
+        r1.read()
+    _ = list(r2)
+
+    pool.compact(r1, radius=1)
+    cached_ids = sorted(fid for cache in pool._cache.values() for fid in cache)
+    pool.close()
+
+    assert cached_ids == [5, 10, 15]
+
+
+def test_reader_pool_compact_uses_set_frame_cursor_before_read(synthetic_cap):
+    """Utiliza a posicao de set_frame como centro quando compact e chamado antes de read."""
+    pool = ReaderPool(maxsize=50)
+    r1 = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=10)
+    r2 = pool.get_reader(VideoReader, synthetic_cap, start=0, end=10)
+    _ = list(r1)
+    r2.set_frame(4)
+
+    pool.compact(r2, radius=1)
+    cached_ids = sorted(fid for cache in pool._cache.values() for fid in cache)
+    pool.close()
+
+    assert cached_ids == [3, 4, 5]
+
+
+def test_reader_pool_compact_raises_on_negative_radius(synthetic_cap):
+    """Levanta ValueError ao informar raio negativo em compact."""
+    pool = ReaderPool(maxsize=20)
+    proxy = pool.get_reader(ForwardReader, synthetic_cap, start=0, end=5)
+
+    with pytest.raises(ValueError):
+        pool.compact(proxy, -1)
+    pool.close()
+
+
+def test_reader_pool_compact_raises_for_foreign_proxy(synthetic_cap):
+    """Levanta ValueError quando o proxy informado nao pertence ao ReaderPool."""
+    pool_a = ReaderPool(maxsize=20)
+    pool_b = ReaderPool(maxsize=20)
+    proxy_b = pool_b.get_reader(ForwardReader, synthetic_cap, start=0, end=5)
+
+    with pytest.raises(ValueError):
+        pool_a.compact(proxy_b, 2)
+    pool_a.close()
+    pool_b.close()
