@@ -318,7 +318,7 @@ Definido em [`aniseek.core.reader_pool`](file:///home/gui/python/aniseek/src/ani
    - `get_reader(cls=VideoReader, *args, **kwargs) -> ReaderProxy`: instancia o leitor passando `lazy=True` por padrão (evitando que leitores secundários disparem decodificação em background antes de um *cache miss*), registra o leitor no pool e devolve um `ReaderProxy`.
    - `read(frame_id) -> tuple[bool, ndarray | None]`: verifica todos os caches do pool; em caso de acerto (*hit*), retorna `(True, frame)` diretamente da RAM.
    - `put(reader, frame_id, frame) -> None`: armazena o frame recém-decodificado no cache do respectivo leitor.
-   - `compact(proxy, radius) -> None`: modo ocioso para economia de RAM e CPU — consolida e preserva apenas os frames em cache dentro do raio `±radius` (pelo `FrameMapper`) ao redor da posição atual de `proxy`, descartando os demais frames e chamando `reader.clear()` em todos os leitores do pool.
+   - `compact(proxy, radius) -> None`: modo ocioso para economia de RAM e CPU — preserva apenas os frames dentro do raio `±radius` (pelo `FrameMapper`) no cache do próprio `proxy` e chama `clear()` em seu leitor, mantendo intactos os demais leitores e caches do pool.
    - `clear() -> None`: esvazia todos os caches `OrderedDict` e limpa os buffers internos (`reader.clear()`) de todos os leitores registrados.
    - `close() -> None`: limpa todos os caches e encerra todos os leitores do pool (`reader.close()`).
 
@@ -362,7 +362,7 @@ try:
     # Pré-aquecer apenas os 5 primeiros frames em background sem alterar buffersize:
     reader_b.start(limit=5)
 
-    # Modo ocioso: mantém apenas ±5 frames em volta de reader_b na cache e limpa todos os buffers:
+    # Modo ocioso: mantém apenas ±5 frames em volta de reader_b no cache dele e limpa seu buffer:
     pool.compact(reader_b, radius=5)
 
     # Limpar caches e buffers entre tarefas mantendo os leitores abertos:
