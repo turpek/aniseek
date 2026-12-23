@@ -195,7 +195,7 @@ class ReaderPool:
             cache.popitem(last=False)
 
     def compact(self, proxy: ReaderProxy, radius: int) -> None:
-        """Keep only cached frames within ±radius around proxy and clear all readers."""
+        """Keep only cached frames within ±radius in proxy's cache and clear its reader."""
         if radius < 0:
             raise ValueError("radius must be a non-negative integer")
         if proxy._reader not in self._cache:
@@ -208,27 +208,27 @@ class ReaderPool:
             elif len(proxy._sync.master) > 0:
                 center = proxy._sync.master[0]
 
+        target_cache = self._cache[proxy._reader]
         mapping = proxy._reader.mapping
         frame_ids = mapping.frame_ids
         if center is None or len(frame_ids) == 0:
-            self.clear()
+            target_cache.clear()
+            proxy._reader.clear()
             return
 
         idx = min(bisect.bisect_left(frame_ids, center), len(frame_ids) - 1)
         min_id = frame_ids[max(0, idx - radius)]
         max_id = frame_ids[min(len(frame_ids) - 1, idx + radius)]
 
-        preserved: dict[int, ndarray] = {}
-        for cache in self._cache.values():
-            for fid, frame in cache.items():
-                if min_id <= fid <= max_id and fid in mapping and fid not in preserved:
-                    preserved[fid] = frame
+        preserved = {
+            fid: frame
+            for fid, frame in target_cache.items()
+            if min_id <= fid <= max_id and fid in mapping
+        }
 
-        for reader, cache in self._cache.items():
-            cache.clear()
-            reader.clear()
+        target_cache.clear()
+        proxy._reader.clear()
 
-        target_cache = self._cache[proxy._reader]
         for fid in sorted(preserved):
             target_cache[fid] = preserved[fid]
 
