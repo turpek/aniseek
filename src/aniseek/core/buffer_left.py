@@ -59,6 +59,7 @@ class VideoBufferLeft(IVideoBuffer):
         # self.__frame_id = frame_mapping[0]
         self.__frame_id = frame_mapping[0]
         self._set_frame = None
+        self._set_target: int | None = None
         self.__set_end_frame = None
         self.__special_case = None
 
@@ -221,6 +222,8 @@ class VideoBufferLeft(IVideoBuffer):
             raise TypeError('frame_id must be an integer')
         elif frame_id < 0:
             raise VideoBufferError(f"frame_id '{frame_id}' must be greater than 0.")
+        self._set_target = frame_id
+        self.__special_case = None
         self._set_frame = self.__calc_frame(frame_id)
         self._buffer.clear_buffer()
         self.__frame_id = frame_id if self.__mapping[0] == frame_id else None
@@ -287,6 +290,7 @@ class VideoBufferLeft(IVideoBuffer):
             # atualizadas.
             self._buffer.synchronizing_main_thread()
             self._set_frame = None
+            self._set_target = None
 
             # Removendo o frame_id ínvalido do caso especial!
             if isinstance(self.__special_case, int):
@@ -341,6 +345,7 @@ class VideoBufferLeft(IVideoBuffer):
         # O método put tem prioriade sobre o set, portanto devemos
         # setar ambos os atributos relacionados ao set como None.
         self._set_frame = None
+        self._set_target = None
         self.__set_end_frame = None
 
         self.__frame_id = None
@@ -381,3 +386,14 @@ class VideoBufferLeft(IVideoBuffer):
         """Esvazia os frames armazenados no buffer."""
         self._buffer.clear_buffer()
         self.__frame_id = None
+        self._set_target = None
+
+    def resize(self, buffersize: int) -> None:
+        """Dynamically resize the buffer capacity."""
+        if buffersize < 1:
+            raise ValueError("buffersize must be >= 1")
+        self.buffersize = buffersize
+        self._buffer.resize(buffersize)
+        if isinstance(self._set_target, int):
+            self.__special_case = None
+            self._set_frame = self.__calc_frame(self._set_target)

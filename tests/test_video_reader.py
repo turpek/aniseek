@@ -546,3 +546,104 @@ def test_reverse_reader_clear(synthetic_cap):
         reader.read()
         reader.clear()
         assert len(reader.buffer._buffer._primary) == 0
+
+
+@pytest.mark.parametrize(
+    ("new_size", "expected_right"),
+    [
+        (50, 50),
+        (10, 24),
+    ],
+    ids=["grow_above_fps_floor", "shrink_clamped_to_fps_floor"],
+)
+def test_forward_reader_resize(synthetic_cap, new_size, expected_right):
+    """Redimensiona ForwardReader dinamicamente respeitando o piso de FPS e continuidade."""
+    with ForwardReader(synthetic_cap, start=0, end=60, buffersize=30) as reader:
+        first_ids = []
+        for _ in range(5):
+            reader.read()
+            first_ids.append(reader.frame_id)
+        reader.resize(new_size)
+        after_right = reader.buffersize_right
+        after_buf_size = reader.buffer.buffersize
+        next_ids = []
+        for _ in range(5):
+            reader.read()
+            next_ids.append(reader.frame_id)
+
+    assert after_right == expected_right
+    assert after_buf_size == expected_right
+    assert first_ids == [0, 1, 2, 3, 4]
+    assert next_ids == [5, 6, 7, 8, 9]
+
+
+@pytest.mark.parametrize(
+    ("new_size", "expected_left"),
+    [
+        (40, 120),
+        (10, 72),
+    ],
+    ids=["grow_above_3x_fps_floor", "shrink_clamped_to_3x_fps_floor"],
+)
+def test_reverse_reader_resize(synthetic_cap, new_size, expected_left):
+    """Redimensiona ReverseReader dinamicamente respeitando o piso de 3x FPS."""
+    with ReverseReader(synthetic_cap, start=0, end=150, buffersize=30, lazy=True) as reader:
+        reader.resize(new_size)
+        after_left = reader.buffersize_left
+        after_buf_size = reader.buffer.buffersize
+        ret, _ = reader.read()
+        first_id = reader.frame_id
+
+    assert after_left == expected_left
+    assert after_buf_size == expected_left
+    assert ret is True
+    assert first_id == 149
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_right", "expected_left"),
+    [
+        ({"buffersize": 50}, 50, 150),
+        ({"buffersize": 10}, 24, 72),
+        ({"buffersize_right": 45}, 45, 90),
+        ({"buffersize_left": 140}, 30, 140),
+        ({"buffersize_right": 45, "buffersize_left": 140}, 45, 140),
+    ],
+    ids=[
+        "resize_both_above_floor",
+        "resize_both_clamped_to_floor",
+        "resize_only_right",
+        "resize_only_left",
+        "resize_right_and_left_explicitly",
+    ],
+)
+def test_video_reader_resize(synthetic_cap, kwargs, expected_right, expected_left):
+    """Redimensiona VideoReader dinamicamente respeitando pisos e ajustes independentes."""
+    with VideoReader(synthetic_cap, start=0, end=60, buffersize=30) as reader:
+        reader.read()
+        reader.resize(**kwargs)
+        actual_right = reader.buffersize_right
+        actual_left = reader.buffersize_left
+        buf_right_size = reader.buf_right.buffersize
+        buf_left_size = reader.buf_left.buffersize
+        ret, _ = reader.read()
+        second_id = reader.frame_id
+
+    assert actual_right == expected_right
+    assert actual_left == expected_left
+    assert buf_right_size == expected_right
+    assert buf_left_size == expected_left
+    assert ret is True
+    assert second_id == 1
+
+
+@pytest.mark.parametrize(
+    "reader_cls",
+    [ForwardReader, ReverseReader, VideoReader],
+    ids=["forward_reader", "reverse_reader", "video_reader"],
+)
+def test_readers_resize_raises_on_non_positive_size(synthetic_cap, reader_cls):
+    """Levanta ValueError ao tentar redimensionar leitores com valor menor que 1."""
+    with reader_cls(synthetic_cap, start=0, end=10, lazy=True) as reader:
+        with pytest.raises(ValueError):
+            reader.resize(0)

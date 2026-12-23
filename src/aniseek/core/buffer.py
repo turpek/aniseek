@@ -96,6 +96,21 @@ class Buffer(ABC, Channel1):
         self.clear_queue()
         self._primary.clear()
 
+    def resize(self, maxsize: int) -> None:
+        """Resize primary and secondary buffers while preserving upcoming frames."""
+        if maxsize < 1:
+            raise ValueError("maxsize must be >= 1")
+        if not self.task_is_done():
+            self.end_task.set()
+            self.wait_task()
+        self.unqueue()
+        while not self.secondary_empty():
+            self._secondary.get_nowait()
+        kept = list(self._primary)[:maxsize]
+        self.maxsize = maxsize
+        self._primary = deque(kept, maxlen=maxsize)
+        self._secondary = Queue(maxsize=maxsize)
+
     def purge(self) -> None:
         """Descarta imediatamente todos os frames armazenados nos buffers primario e secundario."""
         self._primary.clear()

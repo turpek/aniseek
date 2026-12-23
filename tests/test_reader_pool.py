@@ -287,3 +287,17 @@ def test_reader_pool_compact_raises_for_foreign_proxy(synthetic_cap):
         pool_a.compact(proxy_b, 2)
     pool_a.close()
     pool_b.close()
+
+
+def test_reader_proxy_delegates_resize(synthetic_cap):
+    """Repassa resize atraves do ReaderProxy para o leitor encapsulado."""
+    pool = ReaderPool(maxsize=50)
+    proxy = pool.get_reader(VideoReader, synthetic_cap, start=0, end=50, buffersize=30)
+
+    proxy.resize(50)
+    right_size = proxy._reader.buffersize_right
+    left_size = proxy._reader.buffersize_left
+    pool.close()
+
+    assert right_size == 50
+    assert left_size == 150

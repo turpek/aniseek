@@ -333,3 +333,12 @@ class VideoBufferRight(IVideoBuffer):
         """Esvazia os frames armazenados no buffer."""
         self._buffer.clear_buffer()
         self.__frame_id = None
+
+    def resize(self, buffersize: int) -> None:
+        """Dynamically resize the buffer capacity."""
+        if buffersize < 1:
+            raise ValueError("buffersize must be >= 1")
+        self.buffersize = buffersize
+        self._buffer.resize(buffersize)
+        if isinstance(self._set_frame, int):
+            self._set_frame = self.__calc_frame(self._set_frame)

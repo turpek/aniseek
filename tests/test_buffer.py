@@ -2,6 +2,7 @@ from threading import Semaphore, Thread
 from time import sleep
 
 import numpy as np
+import pytest
 from pytest import fixture
 
 from aniseek.core.buffer import FakeBuffer as Buffer
@@ -346,3 +347,34 @@ def test_buffer_synchronizing_main_thread(buffer):
     result = buffer.task_is_done()
     th.join()
     assert expect == result
+
+
+@pytest.mark.parametrize(
+    ("initial_count", "new_maxsize", "expected_ids"),
+    [
+        (10, 4, [0, 1, 2, 3]),
+        (5, 15, [0, 1, 2, 3, 4]),
+        (0, 10, []),
+    ],
+    ids=["shrink_preserves_head", "grow_preserves_all", "empty_buffer_resize"],
+)
+def test_buffer_resize_preserves_upcoming_frames(
+    buffer, initial_count, new_maxsize, expected_ids
+):
+    """Redimensiona Buffer preservando os proximos frames da ponta de consumo."""
+    [buffer.sput(frame) for frame in lote(0, initial_count, 1)]
+    buffer.unqueue()
+
+    buffer.resize(new_maxsize)
+    remaining_ids = [item[0] for item in buffer._primary]
+
+    assert buffer.maxsize == new_maxsize
+    assert buffer._primary.maxlen == new_maxsize
+    assert buffer._secondary.maxsize == new_maxsize
+    assert remaining_ids == expected_ids
+
+
+def test_buffer_resize_raises_on_non_positive_maxsize(buffer):
+    """Levanta ValueError ao tentar redimensionar Buffer para tamanho menor que 1."""
+    with pytest.raises(ValueError):
+        buffer.resize(0)
