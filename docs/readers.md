@@ -2,11 +2,12 @@
 
 O `aniseek` oferece uma arquitetura de leitura de frames de alta performance desacoplada de interfaces gráficas, utilizando buffers concorrentes em segundo plano (`threads`) e saltos rápidos sem sobrecarga de CPU via `cap.grab()` gerenciados pelo `FrameMapper`.
 
-A biblioteca expõe três classes principais de leitores em seu pacote público (`aniseek`):
+A biblioteca expõe três classes principais de leitores e um gerenciador de pool com cache compartilhado em seu pacote público (`aniseek`):
 
 1. **`ForwardReader`**: Leitor unidirecional otimizado para avanço (`+1`).
 2. **`ReverseReader`**: Leitor unidirecional otimizado para retrocesso (`-1`).
 3. **`VideoReader`**: Leitor bidirecional cooperativo com duplo buffer e troca de marcha instantânea (`proceed` / `rewind`).
+4. **`ReaderPool`**: Fábrica e gerenciador de múltiplos leitores (`ReaderProxy` + `FrameSync`) com cache de frames compartilhado em memória.
 
 Todas as três classes herdam de **`BaseVideoReader`**, compartilhando a mesma interface uniforme de inicialização, amostragem, protocolo iterador e context manager (`with`).
 
@@ -29,6 +30,7 @@ BaseVideoReader(
     step: int = 1,
     frames: list[int] | None = None,
     buffersize: int = 30,
+    lazy: bool = False,
 )
 ```
 
@@ -42,8 +44,10 @@ BaseVideoReader.from_default(
     end: int | float | str | None = None,
     step: int = 1,
     frames: list[int] | None = None,
-    buffersize: int = 30,
+    buffersize: int | None = None,
+    fps: float | None = None,
     backend: type[IFrameSource] | str | None = None,
+    lazy: bool = False,
 )
 ```
 
@@ -58,7 +62,9 @@ BaseVideoReader.from_default(
 | `step` | `int` | `1` | Intervalo entre frames amostrados (pula intermediários via `cap.grab()`). |
 | `frames` | `list[int] \| None` | `None` | Lista explícita e arbitrária de índices de frames a decodificar. Sobrepõe `start`/`end`/`step`. |
 | `buffersize` | `int` | `30` | Capacidade máxima da fila em memória para pré-carregamento concorrente. |
+| `fps` | `float \| None` | `None` | Sobrescrita opcional da taxa de quadros (`from_default`). |
 | `backend` | `type[IFrameSource] \| str \| None` | `None` | Backend de decodificação (`"opencv"`, `"pyav"` ou subclasse de `IFrameSource`). Se `None`, usa o padrão do `SourceRegistry`. |
+| `lazy` | `bool` | `False` | Quando `True`, adia o disparo da decodificação em segundo plano até a primeira chamada a `read()` ou chamada explícita a `start()`. |
 
 > [!TIP]
 > **Flexibilidade de Entrada com Determinismo no Core:**
@@ -70,12 +76,17 @@ BaseVideoReader.from_default(
 ### Propriedades e Métodos Disponíveis em Todos os Leitores:
 
 - **`reader.read() -> tuple[bool, ndarray | None]`**: Lê o próximo frame na direção atual. Retorna `(True, frame)` em caso de sucesso ou `(False, None)` caso a tarefa tenha terminado ou haja falha de decodificação.
+- **`reader.start() -> None`**: Inicia explicitamente a coleta assíncrona de frames em segundo plano quando o leitor foi criado com `lazy=True`.
+- **`reader.clear() -> None`**: Esvazia imediatamente os frames armazenados nos buffers do leitor (ativo e passivo no `VideoReader`) sem encerrar as threads.
 - **`reader.set_frame(frame_id: int) -> None`**: Reposiciona o cursor de leitura diretamente para o índice de frame numérico indicado.
 - **`reader.set_bounds(start: int, end: int) -> None`**: Redefine dinamicamente os limites de fatiamento (`start` e `end`) da leitura ativa.
 - **`reader.is_task_complete -> bool`**: **A única verdade do ciclo de vida.** Retorna `True` estritamente quando todos os frames planejados pela amostragem/fatiamento foram consumidos.
+- **`reader.is_reverse -> bool`**: Indica se o leitor opera atualmente em sentido reverso (`False` no `ForwardReader`, `True` no `ReverseReader`, dinâmico no `VideoReader`).
 - **`reader.frame_id -> int | None`**: Retorna o índice real absoluto do último frame retornado por `read()`.
 - **`reader.total_frames -> int`**: Total de frames brutos informados pela fonte.
 - **`reader.fps -> float`**: Taxa de quadros por segundo da fonte.
+- **`reader.size -> tuple[int, int]`**: Dimensões dos quadros de vídeo como `(width, height)` em pixels (obtido diretamente da fonte sem decodificação adicional).
+- **`frame_id in reader -> bool`**: Operador de pertencimento (`__contains__`) que verifica se `frame_id` já se encontra pré-carregado no buffer ativo do leitor.
 - **`len(reader) -> int`**: Quantidade total de frames que serão entregues na amostragem atual.
 - **`for ret, frame in reader:`**: Suporte nativo a loop iterador. Itera continuamente até `is_task_complete`.
 - **`with ... as reader:`**: Context manager que garante liberação automática de threads e descritores de vídeo via `.close()`.
@@ -209,6 +220,7 @@ VideoReader(
     frames: list[int] | None = None,
     direction: Direction | str = Direction.FORWARD,
     buffersize: int = 30,
+    lazy: bool = False,
 )
 
 # Construtor Alternativo Inteligente
@@ -220,8 +232,10 @@ VideoReader.from_default(
     step: int = 1,
     frames: list[int] | None = None,
     direction: Direction | str = Direction.FORWARD,
-    buffersize: int = 30,
+    buffersize: int | None = None,
+    fps: float | None = None,
     backend: type[IFrameSource] | str | None = None,
+    lazy: bool = False,
 )
 ```
 
@@ -292,7 +306,66 @@ with VideoReader.from_default("anime_10bit.mkv", backend="pyav") as reader:
 
 ---
 
-## 5. Utilitários de Tempo (`aniseek.time_utils`)
+## 5. Pool de Leitores com Cache Compartilhado (`ReaderPool`, `ReaderProxy` e `FrameSync`)
+
+Definido em [`aniseek.core.reader_pool`](file:///home/gui/python/aniseek/src/aniseek/core/reader_pool.py) (com `ReaderPool` reexportado na raiz `aniseek`), o sistema de pool permite instanciar múltiplos leitores sobre o mesmo vídeo compartilhando os frames já decodificados em memória.
+
+### Arquitetura e Funcionamento:
+
+1. **`ReaderPool(maxsize: int = 100)`**:
+   - Mantém um dicionário `OrderedDict[int, ndarray]` por leitor registrado, com política de descarte FIFO limitada a `maxsize` frames por leitor (valores `<= 0` desativam o limite).
+   - `get_reader(cls=VideoReader, *args, **kwargs) -> ReaderProxy`: instancia o leitor passando `lazy=True` por padrão (evitando que leitores secundários disparem decodificação em background antes de um *cache miss*), registra o leitor no pool e devolve um `ReaderProxy`.
+   - `read(frame_id) -> tuple[bool, ndarray | None]`: verifica todos os caches do pool; em caso de acerto (*hit*), retorna `(True, frame)` diretamente da RAM.
+   - `put(reader, frame_id, frame) -> None`: armazena o frame recém-decodificado no cache do respectivo leitor.
+   - `clear() -> None`: esvazia todos os caches `OrderedDict` e limpa os buffers internos (`reader.clear()`) de todos os leitores registrados.
+   - `close() -> None`: limpa todos os caches e encerra todos os leitores do pool (`reader.close()`).
+
+2. **`ReaderProxy(reader, pool)`**:
+   - Envolve o leitor concreto (`ForwardReader`, `ReverseReader` ou `VideoReader`) oferecendo a mesma interface pública (`read()`, `set_frame()`, `set_bounds()`, `proceed()`, `rewind()`, `clear()`, `close()`, `len()`, `in`, iteração e context manager), delegando demais atributos via `__getattr__`.
+   - **Fluxo do `read()`:**
+     1. Obtém o próximo `target_id` através do `FrameSync`.
+     2. Consulta `pool.read(target_id)`. Se houver **cache hit**, devolve o frame instantaneamente sem acionar o leitor físico nem iniciar seu buffer.
+     3. Se houver **cache miss**, verifica se `target_id in self._reader`; caso contrário, reposiciona o leitor físico com `self._reader.set_frame(self._sync.seek_id)`.
+     4. Lê do leitor real até alcançar `target_id`, populando `pool.put(...)` a cada frame lido para beneficiar os demais leitores.
+
+3. **`FrameSync(mapping, reverse=False)`**:
+   - Sincronizador de cursor em pilha dupla (`_right` e `_left` sobre `deque[int]`) construído a partir do `FrameMapper`.
+   - Garante que `frame_id`, `is_complete`, `proceed()`, `rewind()` e `set(frame_id)` (particionamento via `bisect.bisect_left`) permaneçam totalmente consistentes mesmo quando leituras consecutivas alternam entre *cache hit* e *cache miss*.
+
+### Exemplo de Uso:
+
+```python
+from aniseek import ForwardReader, ReaderPool, VideoReader
+from aniseek.core.sources import OpenCVVideoSource
+
+src_a = OpenCVVideoSource("video.mp4")
+src_b = OpenCVVideoSource("video.mp4")
+
+pool = ReaderPool(maxsize=100)
+try:
+    # Ambos criados com lazy=True automaticamente
+    reader_a = pool.get_reader(ForwardReader, src_a, start=0, end=20)
+    reader_b = pool.get_reader(VideoReader, src_b, start=10, end=30)
+
+    # reader_a decodifica 0..19 e armazena no cache compartilhado
+    for ret, frame in reader_a:
+        if ret:
+            pass
+
+    # reader_b lê 10..19 direto do cache sem decodificar e sincroniza o leitor físico no frame 20
+    for ret, frame in reader_b:
+        if ret:
+            pass
+
+    # Limpar caches e buffers entre tarefas mantendo os leitores abertos:
+    pool.clear()
+finally:
+    pool.close()
+```
+
+---
+
+## 6. Utilitários de Tempo (`aniseek.time_utils`)
 
 Para cálculos manuais de conversão fora dos leitores, o submódulo `time_utils` disponibiliza funções puras:
 
@@ -319,17 +392,19 @@ stamp = frame_to_timestamp(1812, fps=24.0)   # -> "00:01:15.500"
 
 ---
 
-## 6. Tabela Comparativa de Escolha
+## 7. Tabela Comparativa de Escolha
 
-| Recurso | `ForwardReader` | `ReverseReader` | `VideoReader` |
-| :--- | :---: | :---: | :---: |
-| **Sentido Suportado** | Apenas Avanço (`+1`) | Apenas Retrocesso (`-1`) | Bidirecional (`+1` e `-1`) |
-| **Alternância Dinâmica** | ❌ Não | ❌ Não | ✅ Sim (`proceed()` / `rewind()`) |
-| **Buffers Concorrentes** | 1 (`Right`) | 1 (`Left`) | 2 (`Right` + `Left`) |
-| **Uso de Memória** | Mínimo | Mínimo | Moderado (~2x `buffersize`) |
-| **Fatiamento (`start`/`end`/`step`)** | ✅ Sim (int, float, str) | ✅ Sim (int, float, str) | ✅ Sim (int, float, str) |
-| **Vídeo Completo (omitir start/end)**| ✅ Sim | ✅ Sim | ✅ Sim |
-| **Lista de Frames Arbitrária** | ✅ Sim | ✅ Sim | ✅ Sim |
-| **Indicação `is_task_complete`** | ✅ Sim (Soberano) | ✅ Sim (Soberano) | ✅ Sim (Soberano) |
-| **Context Manager (`with`)** | ✅ Sim | ✅ Sim | ✅ Sim |
-| **Caso Recomendado** | Pipelines lineares e inferência de IA | Inspeções retrospectivas pontuais | Navegação interativa em UI / Players |
+| Recurso | `ForwardReader` | `ReverseReader` | `VideoReader` | `ReaderProxy` (`ReaderPool`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Sentido Suportado** | Apenas Avanço (`+1`) | Apenas Retrocesso (`-1`) | Bidirecional (`+1` e `-1`) | Herda do leitor encapsulado |
+| **Alternância Dinâmica** | ❌ Não | ❌ Não | ✅ Sim (`proceed()` / `rewind()`) | ✅ Sim (se `VideoReader`) |
+| **Buffers Concorrentes** | 1 (`Right`) | 1 (`Left`) | 2 (`Right` + `Left`) | Sob demanda (`lazy=True`) |
+| **Cache Compartilhado** | ❌ Isolado | ❌ Isolado | ❌ Isolado (apenas interno) | ✅ Sim (entre leitores do pool) |
+| **Modo `lazy` / `start()` / `clear()`** | ✅ Sim | ✅ Sim | ✅ Sim | ✅ Sim |
+| **Operador `frame_id in reader`** | ✅ Sim | ✅ Sim | ✅ Sim | ✅ Sim |
+| **Fatiamento (`start`/`end`/`step`)** | ✅ Sim (int, float, str) | ✅ Sim (int, float, str) | ✅ Sim (int, float, str) | ✅ Sim (via `get_reader`) |
+| **Vídeo Completo (omitir start/end)**| ✅ Sim | ✅ Sim | ✅ Sim | ✅ Sim |
+| **Lista de Frames Arbitrária** | ✅ Sim | ✅ Sim | ✅ Sim | ✅ Sim |
+| **Indicação `is_task_complete`** | ✅ Sim (Soberano) | ✅ Sim (Soberano) | ✅ Sim (Soberano) | ✅ Sim (via `FrameSync`) |
+| **Context Manager (`with`)** | ✅ Sim | ✅ Sim | ✅ Sim | ✅ Sim |
+| **Caso Recomendado** | Pipelines lineares e inferência de IA | Inspeções retrospectivas pontuais | Navegação interativa em UI / Players | Múltiplos leitores/janelas sobre o mesmo vídeo |

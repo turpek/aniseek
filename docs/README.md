@@ -12,7 +12,8 @@ Sua arquitetura é baseada em um sistema de duplo buffer concorrente (`VideoBuff
 - **Abertura Instantânea (TTFF) e Detecção Resiliente de EOF:** Resolução *lazy* de propriedades na abertura de arquivos, combinada com *reverse tail probe* e busca galopante $O(\log N)$ para contagem exata e determinística do último frame físico decodificável, prevenindo leituras inválidas e deadlocks.
 - **Indexação Binária de Keyframes (Matroska / EBML Cues):** Parser binário puro e de alta velocidade para containers Matroska (`.mkv`), extraindo pontos de quadros-chave diretamente em milissegundos sem invocar ferramentas externas.
 - **Navegação de Playlist com Carregamento Sob Demanda (*Lazy Open*) e Prefill:** Alternância instantânea entre vídeos de uma lista de reprodução, com comandos dedicados de avanço e retrocesso com pré-aquecimento de buffer em RAM (`NextVideoEndCommand` / `PrevVideoEndCommand`) para reprodução reversa imediata a 50+ FPS.
-- **Leitores Unidirecionais Otimizados (`ForwardReader` e `ReverseReader`):** Leitura direta ou reversa com buffer único concorrente e baixo consumo de memória.
+- **Leitores Unidirecionais Otimizados (`ForwardReader` e `ReverseReader`):** Leitura direta ou reversa com buffer único concorrente, baixo consumo de memória, suporte a modo `lazy=True` (`start()`) e limpeza rápida de buffers (`clear()`).
+- **Pool de Leitores com Cache Compartilhado (`ReaderPool`):** Fábrica e gerenciador de múltiplos leitores (`ReaderProxy` + `FrameSync`) com cache `OrderedDict` compartilhado em memória; quando um leitor solicita um frame já lido por outro, o retorno ocorre direto da RAM sem redecodificação.
 - **Desacoplamento Total de Backend de Decodificação (`IFrameSource`):**
   - [`OpenCVVideoSource`](sources.md): Decodificação de arquivos de vídeo via OpenCV (`cv2.VideoCapture`).
   - [`PyAVVideoSource`](sources.md): Decodificação de alta performance via PyAV / FFmpeg, com suporte nativo a **AV1 10-bit (`libdav1d`)**, HEVC e H.264, redimensionamento direto na decodificação (`target_size`), cache FIFO de frames intermediários e pegada de memória desprezível.
@@ -129,7 +130,36 @@ with ReverseReader(img_source) as reader:
             pass
 ```
 
-### 4. Visualizador e Editor (`FrameViewer`)
+### 4. Pool de Leitores com Cache Compartilhado (`ReaderPool`)
+
+```python
+from aniseek import ForwardReader, ReaderPool, VideoReader
+from aniseek.core.sources import PyAVVideoSource
+
+source_1 = PyAVVideoSource("video.mkv")
+source_2 = PyAVVideoSource("video.mkv")
+
+pool = ReaderPool(maxsize=100)
+try:
+    # Leitores são iniciados em modo lazy=True por padrão:
+    r1 = pool.get_reader(ForwardReader, source_1, start=0, end=50)
+    r2 = pool.get_reader(VideoReader, source_2, start=20, end=70)
+
+    # r1 decodifica os frames 0..49 e popula o cache do pool
+    for ret, frame in r1:
+        if ret:
+            pass
+
+    # r2 consome os frames 20..49 direto do cache compartilhado (zero decodificação)
+    # e sincroniza automaticamente o leitor físico a partir do frame 50 (cache miss)
+    for ret, frame in r2:
+        if ret:
+            pass
+finally:
+    pool.close()
+```
+
+### 5. Visualizador e Editor (`FrameViewer`)
 
 O loop canônico e idiomático do `FrameViewer` é governado por `while not viewer.quit():`:
 
@@ -142,7 +172,7 @@ with FrameViewer.from_default("video.mp4") as viewer:
         viewer.show(ret, frame)
 ```
 
-### 5. Visualizador em Modo Headless (Sem Janela / CI / Testes)
+### 6. Visualizador em Modo Headless (Sem Janela / CI / Testes)
 
 ```python
 from aniseek.view import FrameViewer, NullDisplay
@@ -154,7 +184,7 @@ with FrameViewer.from_default("video.mp4", display="null") as viewer:
         viewer.show(ret, frame)
 ```
 
-### 6. Injeção de Seções e Salvamento Explícito
+### 7. Injeção de Seções e Salvamento Explícito
 
 ```python
 from aniseek.view import FrameViewer
@@ -177,7 +207,7 @@ with FrameViewer.from_default("video.mp4", sections=sections_data) as viewer:
         viewer.show(ret, frame)
 ```
 
-### 7. Comandos Personalizados e `MacroCommand`
+### 8. Comandos Personalizados e `MacroCommand`
 
 ```python
 from aniseek.view import FrameViewer
@@ -206,7 +236,7 @@ with FrameViewer.from_default("video.mp4") as viewer:
         viewer.show(ret, frame)
 ```
 
-### 8. Gerenciador de Teclado Personalizado (`InputHandler`)
+### 9. Gerenciador de Teclado Personalizado (`InputHandler`)
 
 ```python
 from aniseek.view import FrameViewer
@@ -224,7 +254,7 @@ with FrameViewer.from_default("video.mp4", key_reader=MyCustomKeyReader) as view
         viewer.show(ret, frame)
 ```
 
-### 9. Configuração Global Centralizada (`config`)
+### 10. Configuração Global Centralizada (`config`)
 
 O `aniseek` expõe um singleton global `config` para ajustar buffers, tempos de repetição de teclas e níveis de log:
 
@@ -300,6 +330,6 @@ O `aniseek` segue o princípio de segregação de interfaces e inversão de depe
 Para aprofundar-se na arquitetura e nas APIs detalhadas:
 
 - 🏛️ [**Arquitetura do Sistema (`architecture.md`)**](architecture.md): Visão detalhada das camadas `core`, `editing` e `view`, sistema servant/master, singleton `config` e política de logs.
-- 📖 [**Leitores de Vídeo (`readers.md`)**](readers.md): Guia completo de `BaseVideoReader`, `ForwardReader`, `ReverseReader` e `VideoReader`.
+- 📖 [**Leitores de Vídeo (`readers.md`)**](readers.md): Guia completo de `BaseVideoReader`, `ForwardReader`, `ReverseReader`, `VideoReader`, modo `lazy` e `ReaderPool`.
 - 🖼️ [**Visualizador e Edição (`viewer.md`)**](viewer.md): Guia do `FrameViewer`, `IFrameDisplay`, `InputHandler`, `HoldTimer`, comandos e `MacroCommand`.
 - 🔌 [**Fontes e Backends (`sources.md`)**](sources.md): Detalhes de `IFrameSource`, `OpenCVVideoSource`, `PyAVVideoSource`, `ImageSource` e `SourceRegistry`.

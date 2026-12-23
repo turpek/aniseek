@@ -30,6 +30,7 @@ O módulo `aniseek.core` é o coração do pacote. É completamente desacoplado 
    - Contrato abstrato (`abc.ABC`) que padroniza o acesso a frames:
      - `frame_count -> int`: Total de quadros disponíveis (resolução *lazy* sem overhead no TTFF).
      - `fps -> float`: Taxa de quadros por segundo.
+     - `size -> tuple[int, int]`: Dimensões dos quadros de vídeo como `(width, height)` em pixels.
      - `seek(frame_id: int) -> None`: Posicionamento arbitrário do cursor.
      - `read() -> tuple[bool, ndarray | None]`: Decodifica e retorna o próximo quadro.
      - `grab() -> bool`: Avanço rápido de cabeçalho sem carga pesada de decodificação.
@@ -38,13 +39,14 @@ O módulo `aniseek.core` é o coração do pacote. É completamente desacoplado 
 
 2. **Interface de Buffers (`IVideoBuffer` em `aniseek.core.interfaces.buffer`):**
    - Contrato abstrato (`abc.ABC`) formalizado que rege o ciclo de vida dos buffers concorrentes:
-     - `start() -> None`: Inicia a thread de decodificação e bufferização assíncrona.
-     - `stop() -> None`: Sinaliza interrupção e encerra a thread limpa e deterministicamente.
-     - `clear() -> None`: Esvazia a fila interna de frames.
+     - `run() -> None`: Inicia uma tarefa de decodificação assíncrona se elegível.
+     - `clear() -> None`: Esvazia a fila interna de frames sem encerrar a thread.
      - `put(frame_id: int, frame: ndarray | None) -> None`: Alimenta o buffer com frame em memória.
      - `get() -> tuple[int, ndarray | None]`: Consome o próximo frame na direção do buffer.
-     - `__getitem__(index: int) -> tuple[int, ndarray | None]`: Acesso posicional determinístico aos frames buffered.
-     - `fps -> float`: Taxa temporal de quadros do buffer.
+     - `set(frame_id: int) -> None`: Reposiciona o buffer para o frame alvo.
+     - `__getitem__(index: int) -> int | None`: Acesso posicional determinístico aos IDs em buffer.
+     - `__contains__(frame_id: int) -> bool`: Verifica se um `frame_id` específico já está presente na fila do buffer.
+     - `join() / join_like() -> None`: Encerra a thread limpa e deterministicamente.
      - Fornece `IFakeVideoBuffer` como classe base de dublê para testes unitários rápidos.
 
 3. **Implementações Nativas de Fonte (`aniseek.core.sources`):**
@@ -73,7 +75,13 @@ O módulo `aniseek.core` é o coração do pacote. É completamente desacoplado 
    - `ForwardReader`: Leitura sequencial direta com buffer único.
    - `ReverseReader`: Leitura sequencial reversa com buffer único.
    - `VideoReader`: Leitor bidirecional com duplo buffer cooperativo (`servant` / `master`) e inversão de ponteiros com latência zero. Dimensiona os buffers adaptativamente conforme o FPS da fonte, eliminando starvation e atingindo **500+ FPS** em sentido reverso.
+   - Todos os leitores suportam inicialização em modo **`lazy=True`** (com disparo explícito via `start()`), limpeza rápida de buffers (`clear()`), propriedade `is_reverse`, propriedade `size` e verificação de pertencimento no buffer (`frame_id in reader`).
    - Todos os construtores aceitam estritamente instâncias de `IFrameSource` ou utilizam o construtor inteligente `@classmethod from_default(path)`.
+
+8. **Pool de Leitores e Cache Compartilhado (`aniseek.core.reader_pool`):**
+   - **`ReaderPool`:** Fábrica e gerenciador que associa um cache `OrderedDict[int, ndarray]` (política FIFO limitada por `maxsize`) a cada leitor registrado via `get_reader(cls, *args, **kwargs)` (forçando `lazy=True` por padrão).
+   - **`ReaderProxy`:** Proxy transparente que intercepta `read()`, consulta primeiro o cache compartilhado do `ReaderPool` e só aciona/sincroniza o leitor físico em caso de *cache miss*, alimentando o cache para os demais leitores.
+   - **`FrameSync`:** Sincronizador de cursor em pilha dupla (`_right` / `_left` em `deque[int]`) sobre o `FrameMapper`, mantendo `frame_id`, `seek_id`, `proceed()`, `rewind()` e `set()` consistentes independentemente da origem do frame (cache ou decodificação).
 
 ---
 

@@ -53,13 +53,15 @@ aniseek/
 │   └── aniseek/
 │       ├── core/                      # Motor de leitura e bufferização temporal
 │       │   ├── interfaces/            # IFrameSource, IVideoBuffer
-│       │   ├── sources/               # OpenCVVideoSource (e futuros backends)
-│       │   ├── buffer.py              # Buffer base de fila dupla
+│       │   ├── sources/               # OpenCVVideoSource, PyAVVideoSource, ImageSource, SourceRegistry
+│       │   ├── buffer.py              # Buffer base de fila dupla (com __contains__ e clear)
 │       │   ├── buffer_right.py        # Buffer concorrente para avanço (+1)
 │       │   ├── buffer_left.py         # Buffer concorrente para retrocesso (-1)
 │       │   ├── channel.py             # Primitiva de sincronização entre threads
 │       │   ├── frame_mapper.py        # Mapeamento e indexação de frames com bisect
+│       │   ├── keyframes.py           # Parser binário de EBML/MKV Cues
 │       │   ├── reader.py              # Thread de leitura com IFrameSource (read vs grab)
+│       │   ├── reader_pool.py         # ReaderPool, ReaderProxy e FrameSync (cache compartilhado)
 │       │   └── video_reader.py        # BaseVideoReader, ForwardReader, ReverseReader, VideoReader
 │       │
 │       ├── editing/                   # Lógica de edição, cortes, histórico e gerenciamento
@@ -219,6 +221,13 @@ aniseek/
 - **Suporte a Modo Headless (`NullDisplay`):** Permite executar o `FrameViewer` sem servidor gráfico (X11/Wayland), facilitando testes unitários rápidos, pipelines de CI/CD e processamento em lote.
 - **Convenção de Atributos Protegidos:** Refatoração de atributos do `FrameViewer` substituindo `self.__` (name mangling) por `self._` para maior clareza e extensibilidade.
 - **Seleção Unificada de Backend:** `SourceRegistry.create_source`, `FrameViewer.from_default` e `VideoReader.from_default` suportam seleção de backend por string (`backend="pyav"` ou `backend="opencv"`).
+
+### 7.12. Modo Lazy, Limpeza de Buffers e Pool de Leitores (`ReaderPool`)
+- **Inicialização Lazy e Controle Explícito nos Leitores:** `BaseVideoReader`, `ForwardReader`, `ReverseReader` e `VideoReader` (incluindo `from_default`) aceitam `lazy: bool = False` para adiar o disparo de decodificação em background até `read()` ou `start()`, além de exporem `clear()` (esvazia os buffers sem encerrar threads), `is_reverse` e o operador `frame_id in reader` (`__contains__`, propagado até `IVideoBuffer` e `Buffer`).
+- **Cache Compartilhado entre Múltiplos Leitores (`aniseek.core.reader_pool`):**
+  - **`ReaderPool(maxsize=100)`:** Gerencia múltiplos leitores criados via `get_reader(cls=VideoReader, *args, **kwargs)` (forçando `lazy=True` por padrão), mantendo um `OrderedDict[int, ndarray]` por leitor com evicção FIFO limitada a `maxsize`.
+  - **`ReaderProxy`:** Proxy transparente sobre `BaseVideoReader` que consulta `pool.read(target_id)` antes de acionar o leitor físico; em caso de *cache miss*, sincroniza via `set_frame(self._sync.seek_id)` se o frame não estiver no buffer (`target_id not in self._reader`) e grava os frames lidos em `pool.put(...)`.
+  - **`FrameSync`:** Sincronizador de cursor em pilha dupla (`_right` / `_left` em `deque[int]`) sobre `FrameMapper`, mantendo navegação bidirecional (`proceed`/`rewind`), `set(frame_id)` via `bisect` e `is_complete` coerentes entre *hits* e *misses*.
 
 
 
