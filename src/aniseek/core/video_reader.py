@@ -119,6 +119,11 @@ class BaseVideoReader(ABC):
         pass
 
     @abstractmethod
+    def resize(self, buffersize: int) -> None:
+        """Dynamically resize the reader buffers."""
+        pass
+
+    @abstractmethod
     def close(self) -> None:
         """Encerra os buffers e libera recursos de captura."""
         pass
@@ -234,6 +239,15 @@ class ForwardReader(BaseVideoReader):
         """Esvazia os frames armazenados no buffer."""
         self.buffer.clear()
 
+    def resize(self, buffersize: int) -> None:
+        """Dynamically resize the forward buffer respecting the FPS floor."""
+        if buffersize < 1:
+            raise ValueError("buffersize must be >= 1")
+        fps_val = round(self.fps) if self.fps and self.fps > 0 else 30
+        self.buffersize = buffersize
+        self.buffersize_right = max(buffersize, fps_val)
+        self.buffer.resize(self.buffersize_right)
+
     def close(self) -> None:
         self.source._callback = lambda old, new: None
         self.buffer.join_like()
@@ -311,6 +325,15 @@ class ReverseReader(BaseVideoReader):
     def clear(self) -> None:
         """Esvazia os frames armazenados no buffer."""
         self.buffer.clear()
+
+    def resize(self, buffersize: int) -> None:
+        """Dynamically resize the reverse buffer respecting the 3x FPS floor."""
+        if buffersize < 1:
+            raise ValueError("buffersize must be >= 1")
+        fps_val = round(self.fps) if self.fps and self.fps > 0 else 30
+        self.buffersize = buffersize
+        self.buffersize_left = max(3 * buffersize, 3 * fps_val)
+        self.buffer.resize(self.buffersize_left)
 
     def close(self) -> None:
         self.source._callback = lambda old, new: None
@@ -466,6 +489,35 @@ class VideoReader(BaseVideoReader):
         self.buf_right.clear()
         self.buf_left.clear()
         self._frame_id = None
+
+    def resize(
+        self,
+        buffersize: int | None = None,
+        *,
+        buffersize_right: int | None = None,
+        buffersize_left: int | None = None,
+    ) -> None:
+        """Dynamically resize the reader buffers respecting adaptive FPS floors."""
+        if buffersize is not None and buffersize < 1:
+            raise ValueError("buffersize must be >= 1")
+        if buffersize_right is not None and buffersize_right < 1:
+            raise ValueError("buffersize_right must be >= 1")
+        if buffersize_left is not None and buffersize_left < 1:
+            raise ValueError("buffersize_left must be >= 1")
+
+        fps_val = round(self.fps) if self.fps and self.fps > 0 else 30
+        if buffersize is not None:
+            self.buffersize = buffersize
+
+        if buffersize_right is not None or buffersize is not None:
+            right = buffersize_right if buffersize_right is not None else self.buffersize
+            self.buffersize_right = max(right, fps_val)
+            self.buf_right.resize(self.buffersize_right)
+
+        if buffersize_left is not None or buffersize is not None:
+            left = buffersize_left if buffersize_left is not None else 3 * self.buffersize
+            self.buffersize_left = max(left, 3 * fps_val)
+            self.buf_left.resize(self.buffersize_left)
 
     def close(self) -> None:
         self.source._callback = lambda old, new: None

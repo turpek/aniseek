@@ -54,6 +54,11 @@ class IVideoBuffer(ABC):
         ...
 
     @abstractmethod
+    def resize(self, buffersize: int) -> None:
+        """Redimensiona dinamicamente a capacidade do buffer."""
+        ...
+
+    @abstractmethod
     def join(self) -> None:
         """Aguarda a finalização da thread e libera a fonte de captura."""
         ...
@@ -132,6 +137,9 @@ class IFakeVideoBuffer(IVideoBuffer):
 
     def clear(self) -> None:
         pass
+
+    def resize(self, buffersize: int) -> None:
+        self.buffersize = buffersize
 
     def join(self) -> None:
         pass

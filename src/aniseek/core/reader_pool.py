@@ -142,6 +142,9 @@ class ReaderProxy:
     def clear(self) -> None:
         self._reader.clear()
 
+    def resize(self, *args: Any, **kwargs: Any) -> None:
+        self._reader.resize(*args, **kwargs)
+
     def close(self) -> None:
         self._reader.close()
 
