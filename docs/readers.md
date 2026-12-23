@@ -78,6 +78,7 @@ BaseVideoReader.from_default(
 - **`reader.read() -> tuple[bool, ndarray | None]`**: Lê o próximo frame na direção atual. Retorna `(True, frame)` em caso de sucesso ou `(False, None)` caso a tarefa tenha terminado ou haja falha de decodificação.
 - **`reader.start() -> None`**: Inicia explicitamente a coleta assíncrona de frames em segundo plano quando o leitor foi criado com `lazy=True`.
 - **`reader.clear() -> None`**: Esvazia imediatamente os frames armazenados nos buffers do leitor (ativo e passivo no `VideoReader`) sem encerrar as threads.
+- **`reader.resize(buffersize: int) -> None`**: Redimensiona dinamicamente a capacidade dos buffers em tempo de execução respeitando os pisos adaptativos de FPS (no `VideoReader`, também aceita `buffersize_right` e `buffersize_left` independentes; delegado automaticamente pelo `ReaderProxy`).
 - **`reader.set_frame(frame_id: int) -> None`**: Reposiciona o cursor de leitura diretamente para o índice de frame numérico indicado.
 - **`reader.set_bounds(start: int, end: int) -> None`**: Redefine dinamicamente os limites de fatiamento (`start` e `end`) da leitura ativa.
 - **`reader.is_task_complete -> bool`**: **A única verdade do ciclo de vida.** Retorna `True` estritamente quando todos os frames planejados pela amostragem/fatiamento foram consumidos.

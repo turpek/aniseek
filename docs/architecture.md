@@ -41,6 +41,7 @@ O módulo `aniseek.core` é o coração do pacote. É completamente desacoplado 
    - Contrato abstrato (`abc.ABC`) formalizado que rege o ciclo de vida dos buffers concorrentes:
      - `run() -> None`: Inicia uma tarefa de decodificação assíncrona se elegível.
      - `clear() -> None`: Esvazia a fila interna de frames sem encerrar a thread.
+     - `resize(buffersize: int) -> None`: Redimensiona dinamicamente a capacidade do buffer preservando os próximos frames da ponta de consumo.
      - `put(frame_id: int, frame: ndarray | None) -> None`: Alimenta o buffer com frame em memória.
      - `get() -> tuple[int, ndarray | None]`: Consome o próximo frame na direção do buffer.
      - `set(frame_id: int) -> None`: Reposiciona o buffer para o frame alvo.
