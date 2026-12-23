@@ -39,7 +39,7 @@ O módulo `aniseek.core` é o coração do pacote. É completamente desacoplado 
 
 2. **Interface de Buffers (`IVideoBuffer` em `aniseek.core.interfaces.buffer`):**
    - Contrato abstrato (`abc.ABC`) formalizado que rege o ciclo de vida dos buffers concorrentes:
-     - `run() -> None`: Inicia uma tarefa de decodificação assíncrona se elegível.
+     - `run(limit: int | None = None) -> None`: Inicia uma tarefa de decodificação assíncrona se elegível, com suporte opcional a limite temporário (*one-shot*) de frames sem alterar `buffersize`.
      - `clear() -> None`: Esvazia a fila interna de frames sem encerrar a thread.
      - `resize(buffersize: int) -> None`: Redimensiona dinamicamente a capacidade do buffer preservando os próximos frames da ponta de consumo.
      - `put(frame_id: int, frame: ndarray | None) -> None`: Alimenta o buffer com frame em memória.

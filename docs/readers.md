@@ -76,7 +76,7 @@ BaseVideoReader.from_default(
 ### Propriedades e Métodos Disponíveis em Todos os Leitores:
 
 - **`reader.read() -> tuple[bool, ndarray | None]`**: Lê o próximo frame na direção atual. Retorna `(True, frame)` em caso de sucesso ou `(False, None)` caso a tarefa tenha terminado ou haja falha de decodificação.
-- **`reader.start() -> None`**: Inicia explicitamente a coleta assíncrona de frames em segundo plano quando o leitor foi criado com `lazy=True`.
+- **`reader.start(limit: int | None = None) -> None`**: Inicia explicitamente a coleta assíncrona de frames em segundo plano quando o leitor foi criado com `lazy=True`. Quando `limit` é informado (ex: `start(limit=5)`), pré-carrega temporariamente apenas `limit` frames na direção ativa (na própria thread do buffer, sem alterar `buffersize` nem os pisos de FPS).
 - **`reader.clear() -> None`**: Esvazia imediatamente os frames armazenados nos buffers do leitor (ativo e passivo no `VideoReader`) sem encerrar as threads.
 - **`reader.resize(buffersize: int) -> None`**: Redimensiona dinamicamente a capacidade dos buffers em tempo de execução respeitando os pisos adaptativos de FPS (no `VideoReader`, também aceita `buffersize_right` e `buffersize_left` independentes; delegado automaticamente pelo `ReaderProxy`).
 - **`reader.set_frame(frame_id: int) -> None`**: Reposiciona o cursor de leitura diretamente para o índice de frame numérico indicado.
@@ -358,6 +358,9 @@ try:
     for ret, frame in reader_b:
         if ret:
             pass
+
+    # Pré-aquecer apenas os 5 primeiros frames em background sem alterar buffersize:
+    reader_b.start(limit=5)
 
     # Modo ocioso: mantém apenas ±5 frames em volta de reader_b na cache e limpa todos os buffers:
     pool.compact(reader_b, radius=5)
