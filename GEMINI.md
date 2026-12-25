@@ -60,6 +60,7 @@ aniseek/
 │       │   ├── channel.py             # Primitiva de sincronização entre threads
 │       │   ├── frame_mapper.py        # Mapeamento e indexação de frames com bisect
 │       │   ├── keyframes.py           # Parser binário de EBML/MKV Cues
+│       │   ├── media_info.py          # MediaInfo (metadados reutilizáveis thread-safe)
 │       │   ├── reader.py              # Thread de leitura com IFrameSource (read vs grab)
 │       │   ├── reader_pool.py         # ReaderPool, ReaderProxy e FrameSync (cache compartilhado)
 │       │   └── video_reader.py        # BaseVideoReader, ForwardReader, ReverseReader, VideoReader
@@ -228,6 +229,11 @@ aniseek/
   - **`ReaderPool(maxsize=100)`:** Gerencia múltiplos leitores criados via `get_reader(cls=VideoReader, *args, **kwargs)` (forçando `lazy=True` por padrão), mantendo um `OrderedDict[int, ndarray]` por leitor com evicção FIFO limitada a `maxsize` e modo ocioso via `compact(proxy, radius)` (preserva apenas `±radius` vizinhos no cache do próprio `proxy` e chama `clear()` em seu leitor, sem afetar os demais leitores do pool).
   - **`ReaderProxy`:** Proxy transparente sobre `BaseVideoReader` que consulta `pool.read(target_id)` antes de acionar o leitor físico; em caso de *cache miss*, sincroniza via `set_frame(self._sync.seek_id)` se o frame não estiver no buffer (`target_id not in self._reader`) e grava os frames lidos em `pool.put(...)`.
   - **`FrameSync`:** Sincronizador de cursor em pilha dupla (`_right` / `_left` em `deque[int]`) sobre `FrameMapper`, mantendo navegação bidirecional (`proceed`/`rewind`), `set(frame_id)` via `bisect` e `is_complete` coerentes entre *hits* e *misses*.
+
+### 7.13. Metadados Reutilizáveis por Arquivo (`MediaInfo`) e Estabilidade do `PyAVBuffer`
+- **`PyAVBuffer` (`aniseek.core.sources.pyav`):** Passa a reter também o frame decodificado/retornado no cache `OrderedDict` (sem `pop()`), rastreia `_last_fid`, faz re-seek único quando `frame_id <= _last_fid` (eliminando falsos positivos de corrupção após `seek` em cache hit) e encerra imediatamente quando `fid > frame_id` (eliminando varredura até o EOF).
+- **`MediaInfo` (`aniseek.core.media_info`):** Contêiner leve e *thread-safe* com `path`, `nominal_frame_count`, `true_frame_count`, `fps`, `size` (dimensão nativa, preservada mesmo com `target_size` no PyAV), `keyframes` e fingerprint `(file_size, mtime_ns)` com invalidação automática em `sync_file_state()` e serialização `to_dict()`/`from_dict()`.
+- **Integração Retrocompatível:** `OpenCVVideoSource`, `PyAVVideoSource`, `ImageSource`, `SourceRegistry.create_source` e `from_default` aceitam `str | Path | MediaInfo`, reaproveitando `true_frame_count` e `keyframes` ao reabrir o arquivo e evitando repetir `_find_true_frame_count()`.
 
 
 

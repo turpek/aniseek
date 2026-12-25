@@ -163,7 +163,38 @@ print(f"Dimensões: {source.size}")  # (width, height)
 
 ---
 
-## 3. Gerenciamento Global e Alternância (`SourceRegistry`)
+## 3. Metadados Reutilizáveis (`MediaInfo`)
+
+Definido em [`aniseek.core.media_info`](file:///home/gui/python/aniseek/src/aniseek/core/media_info.py) (e reexportado na raiz `aniseek`), o **`MediaInfo`** é um contêiner *thread-safe* leve que armazena o `path` do arquivo de mídia e os metadados já descobertos (`nominal_frame_count`, `true_frame_count`, `fps`, `size` nativo e `keyframes`), evitando repetir sondagens de EOF (`_find_true_frame_count`) e parsing de MKV Cues ao fechar e reabrir o mesmo vídeo.
+
+```python
+from aniseek import MediaInfo, VideoReader
+from aniseek.core.sources import PyAVVideoSource
+
+# Objeto leve (0 file descriptors, 0 threads):
+media = MediaInfo("Romelia Senki 11.mkv")
+
+# 1ª abertura: descobre e grava size nativo, fps, keyframes e true_frame_count no próprio `media`
+with PyAVVideoSource(media, target_size=(240, 135)) as src:
+    src.validate_frame_count()
+
+# 2ª abertura (ou via SourceRegistry / from_default): reutiliza tudo sem nova sondagem!
+with VideoReader.from_default(media, backend="pyav") as reader:
+    print(media.frame_count, media.size)  # size permanece a dimensão nativa do vídeo
+
+# Serialização opcional entre sessões:
+payload = media.to_dict()
+restored = MediaInfo.from_dict(payload)
+```
+
+#### Características:
+- **Invalidação Automática:** Armazena fingerprint `(file_size, mtime_ns)`; ao reabrir em `OpenCVVideoSource` ou `PyAVVideoSource`, `sync_file_state()` limpa os metadados automaticamente caso o arquivo tenha sido modificado ou substituído no disco.
+- **Thread-Safe:** Todas as atualizações e leituras de `keyframes`/`frame_count` são protegidas por `threading.Lock`, permitindo compartilhar o mesmo `MediaInfo` entre leitores paralelos (ex.: `ForwardReader` + `ReverseReader`).
+- **Compatível com `str | Path`:** Passar string ou `Path` continua funcionando normalmente em todas as fontes e fábricas.
+
+---
+
+## 4. Gerenciamento Global e Alternância (`SourceRegistry`)
 
 O **`SourceRegistry`** (`aniseek.core.sources.registry`) é o singleton responsável por registrar as classes padrão de vídeo e imagem e resolver caminhos automaticamente.
 
