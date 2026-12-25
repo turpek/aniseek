@@ -31,9 +31,48 @@ class FrameSync:
 
     @property
     def is_complete(self) -> bool:
+        self.sync()
         return len(self.servant) == 0
 
+    def sync(self) -> None:
+        """Prune stale frame IDs beyond the current FrameMapper upper bound."""
+        frame_ids = self._mapping.frame_ids
+        if len(frame_ids) == 0:
+            self._right.clear()
+            self._left.clear()
+            self.frame_id = None
+            return
+
+        max_valid = frame_ids[-1]
+        while self._right and self._right[-1] > max_valid:
+            self._right.pop()
+        while self._left and self._left[0] > max_valid:
+            self._left.popleft()
+        if self.frame_id is not None and self.frame_id > max_valid:
+            self.frame_id = None
+
+    def align(self, frame_id: int) -> None:
+        """Align dual stacks as if frame_id was just consumed in the active direction."""
+        frame_ids = self._mapping.frame_ids
+        if len(frame_ids) == 0:
+            self._right.clear()
+            self._left.clear()
+            self.frame_id = None
+            return
+
+        idx = (
+            bisect.bisect_left(frame_ids, frame_id)
+            if self.servant is self._left
+            else bisect.bisect_right(frame_ids, frame_id)
+        )
+        self._right.clear()
+        self._left.clear()
+        self._right.extend(frame_ids[idx:])
+        self._left.extend(reversed(frame_ids[:idx]))
+        self.frame_id = frame_id
+
     def get(self) -> int:
+        self.sync()
         self.seek_id = (
             self._right[0] if len(self._right) > 0 else self._mapping.frame_ids[-1] + 1
         )
@@ -115,12 +154,25 @@ class ReaderProxy:
         ret, frame = False, None
         while not self._reader.is_task_complete:
             ret, frame = self._reader.read()
+            actual_id = self._reader.frame_id
+            self._sync.sync()
             if not ret or frame is None:
+                if actual_id is not None and actual_id not in self._reader.mapping:
+                    if target_id not in self._reader.mapping:
+                        if self._sync.is_complete:
+                            break
+                        target_id = self._sync.get()
+                    continue
                 break
-            if self._reader.frame_id is not None:
-                self._pool.put(self._reader, self._reader.frame_id, frame)
-            if self._reader.frame_id == target_id:
-                break
+            if actual_id is not None:
+                self._pool.put(self._reader, actual_id, frame)
+                if actual_id == target_id:
+                    break
+                if (self.is_reverse and actual_id < target_id) or (
+                    not self.is_reverse and actual_id > target_id
+                ):
+                    self._sync.align(actual_id)
+                    break
 
         return ret, frame
 
@@ -201,6 +253,7 @@ class ReaderPool:
         if proxy._reader not in self._cache:
             raise ValueError("proxy does not belong to this ReaderPool")
 
+        proxy._sync.sync()
         center = proxy.frame_id
         if center is None:
             if len(proxy._sync.servant) > 0:
