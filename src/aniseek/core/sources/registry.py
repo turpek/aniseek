@@ -6,6 +6,7 @@ from typing import Generator
 
 from aniseek.config import config
 from aniseek.core.interfaces.source import IFrameSource
+from aniseek.core.media_info import MediaInfo, resolve_media_path
 from aniseek.core.sources.image import ImageSource
 from aniseek.core.sources.opencv import OpenCVVideoSource
 from aniseek.core.sources.pyav import PyAVVideoSource
@@ -118,7 +119,7 @@ class SourceRegistry:
 
     def create_source(
         self,
-        path: str | Path,
+        path: str | Path | MediaInfo,
         *,
         buffersize: int | None = None,
         fps: float | None = None,
@@ -127,7 +128,7 @@ class SourceRegistry:
         """Resolve and instantiate the appropriate IFrameSource based on path and backend.
 
         Args:
-            path (str | Path): Path to a video file or image directory.
+            path (str | Path | MediaInfo): Path or MediaInfo for a video file or image directory.
             buffersize (int | None): Buffer size for the frame source (defaults to config.buffersize).
             fps (float | None): Optional FPS override (defaults to detected video FPS or config.image_fps).
             backend (type[IFrameSource] | str | None): Video decoding backend ('opencv', 'pyav', or class).
@@ -140,15 +141,16 @@ class SourceRegistry:
             ValueError: If the file extension is not a recognized video format.
         """
         actual_buffersize = buffersize if buffersize is not None else config.buffersize
-        p = Path(path)
+        p, media_info = resolve_media_path(path)
+        target: Path | MediaInfo = media_info if media_info is not None else p
         if p.is_dir():
             actual_fps = fps if fps is not None else config.image_fps
-            return self._image_source(p, buffersize=actual_buffersize, fps=actual_fps)
+            return self._image_source(target, buffersize=actual_buffersize, fps=actual_fps)
 
         video_cls = self.resolve_video_backend(backend)
 
         if p.suffix.lower() in VIDEO_EXTENSIONS:
-            return video_cls(p, buffersize=actual_buffersize, fps=fps)
+            return video_cls(target, buffersize=actual_buffersize, fps=fps)
 
         if p.suffix:
             raise ValueError(
@@ -156,7 +158,7 @@ class SourceRegistry:
                 f"Expected one of: {', '.join(VIDEO_EXTENSIONS)}"
             )
 
-        return video_cls(p, buffersize=actual_buffersize, fps=fps)
+        return video_cls(target, buffersize=actual_buffersize, fps=fps)
 
 
 source_registry = SourceRegistry()

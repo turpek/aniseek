@@ -8,6 +8,7 @@ from numpy import ndarray
 
 from aniseek.core.interfaces.source import IFrameSource
 from aniseek.core.keyframes import extract_keyframe_indices
+from aniseek.core.media_info import MediaInfo, resolve_media_path
 
 
 class OpenCVVideoSource(IFrameSource):
@@ -15,22 +16,37 @@ class OpenCVVideoSource(IFrameSource):
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | Path | MediaInfo,
         *,
         buffersize: int = 30,
         fps: float | None = None,
     ) -> None:
-        self.path = Path(path)
+        self.path, self.media_info = resolve_media_path(path)
+        if self.media_info is not None:
+            self.media_info.sync_file_state()
         self.cap = cv2.VideoCapture(str(self.path))
         if not self.cap.isOpened():
             raise RuntimeError(f"Could not open video file: {self.path}")
 
-        self._frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        nominal_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
         detected_fps = float(self.cap.get(cv2.CAP_PROP_FPS) or 0.0)
         self._fps = float(fps) if fps is not None and fps > 0.0 else detected_fps
         width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         self._size = (width, height)
+        if self.media_info is not None:
+            self._frame_count = (
+                self.media_info.true_frame_count
+                if self.media_info.true_frame_count is not None
+                else nominal_count
+            )
+            self.media_info.update(
+                nominal_frame_count=nominal_count,
+                fps=detected_fps if detected_fps > 0.0 else None,
+                size=self._size,
+            )
+        else:
+            self._frame_count = nominal_count
         self.buffersize = max(1, buffersize)
         self._keyframe_indices: list[int] | None = None
         self._callback: Callable[[int, int], None] = lambda old, new: None
@@ -45,7 +61,14 @@ class OpenCVVideoSource(IFrameSource):
             list[int] | None: Sorted list of keyframe frame indices if available.
         """
         if self._keyframe_indices is None:
+            if self.media_info is not None:
+                cached = self.media_info.get_keyframes()
+                if cached is not None:
+                    self._keyframe_indices = cached
+                    return self._keyframe_indices
             self._keyframe_indices = extract_keyframe_indices(self.path, self._fps)
+            if self.media_info is not None and self._keyframe_indices is not None:
+                self.media_info.update(keyframes=self._keyframe_indices)
         return self._keyframe_indices
 
     @property

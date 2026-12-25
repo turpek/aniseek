@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from pathlib import Path
 from threading import Semaphore
-from typing import Iterator, Self
+from typing import TYPE_CHECKING, Iterator, Self
 
 from numpy import ndarray
 
@@ -16,6 +16,9 @@ from aniseek.core.interfaces.buffer import IVideoBuffer
 from aniseek.core.interfaces.source import IFrameSource
 from aniseek.core.sources.registry import source_registry
 from aniseek.time_utils import resolve_frame_range
+
+if TYPE_CHECKING:
+    from aniseek.core.media_info import MediaInfo
 
 
 class Direction(str, Enum):
@@ -142,7 +145,7 @@ class BaseVideoReader(ABC):
     @classmethod
     def from_default(
         cls,
-        path: str | Path,
+        path: str | Path | MediaInfo,
         *,
         start: int | float | str | None = None,
         end: int | float | str | None = None,
@@ -414,7 +417,7 @@ class VideoReader(BaseVideoReader):
     @classmethod
     def from_default(
         cls,
-        path: str | Path,
+        path: str | Path | MediaInfo,
         *,
         start: int | float | str | None = None,
         end: int | float | str | None = None,

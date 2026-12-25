@@ -3,9 +3,13 @@ from __future__ import annotations
 import bisect
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from loguru import logger
 from numpy import ndarray
+
+if TYPE_CHECKING:
+    from aniseek.core.media_info import MediaInfo
 
 
 def _noop_callback(old_count: int, new_count: int) -> None:
@@ -16,6 +20,7 @@ class IFrameSource(ABC):
     """Generic interface for frame extraction sources."""
 
     buffersize: int = 1
+    media_info: MediaInfo | None = None
     _callback: Callable[[int, int], None] = _noop_callback
     _is_resolving_eof: bool = False
 
@@ -106,6 +111,8 @@ class IFrameSource(ABC):
     def _set_frame_count(self, new_count: int) -> None:
         """Internal helper to update the backing frame count attribute."""
         self._frame_count = new_count
+        if self.media_info is not None:
+            self.media_info.update(true_frame_count=new_count)
 
     def validate_frame_count(self) -> int:
         """Validate and adjust frame_count on-demand via binary search.
@@ -117,6 +124,8 @@ class IFrameSource(ABC):
             return self.frame_count
 
         if self.probe(self.frame_count - 1):
+            if self.media_info is not None and self.media_info.true_frame_count is None:
+                self.media_info.update(true_frame_count=self.frame_count)
             return self.frame_count
 
         return self._find_true_frame_count()

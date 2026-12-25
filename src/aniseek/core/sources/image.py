@@ -6,6 +6,7 @@ import cv2
 from numpy import ndarray
 
 from aniseek.core.interfaces.source import IFrameSource
+from aniseek.core.media_info import MediaInfo, resolve_media_path
 
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (
     ".png",
@@ -21,13 +22,13 @@ class ImageSource(IFrameSource):
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | Path | MediaInfo,
         *,
         buffersize: int = 30,
         fps: float = 24.0,
         extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS,
     ) -> None:
-        self.path = Path(path)
+        self.path, self.media_info = resolve_media_path(path)
         if not self.path.exists() or not self.path.is_dir():
             raise RuntimeError(
                 f"Directory does not exist or is not a directory: {self.path}"
