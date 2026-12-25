@@ -138,6 +138,7 @@ class PyAVBuffer:
 
         self.cache: OrderedDict[int, av.VideoFrame] = OrderedDict()
         self._iterator: Iterator[av.VideoFrame] | None = None
+        self._last_fid: int | None = None
 
     def _frame_id_of(self, frame: av.VideoFrame) -> int | None:
         """Convert frame PTS to 0-based frame index."""
@@ -150,6 +151,11 @@ class PyAVBuffer:
             self._iterator = self.container.decode(self.stream)
         return self._iterator
 
+    def _store_frame(self, frame_id: int, frame: av.VideoFrame) -> None:
+        self.cache[frame_id] = frame
+        if len(self.cache) > self.max_size:
+            self.cache.popitem(last=False)
+
     def seek(self, frame_id: int) -> None:
         """Position container at nearest preceding keyframe if frame_id not cached."""
         if frame_id in self.cache:
@@ -161,11 +167,15 @@ class PyAVBuffer:
         self.container.seek(target_pts, stream=self.stream, backward=True)
         self._iterator = self.container.decode(self.stream)
         self.cache.clear()
+        self._last_fid = None
 
     def decode(self, frame_id: int) -> av.VideoFrame | None:
         """Retrieve decoded frame from cache or advance decoding until found."""
         if frame_id in self.cache:
-            return self.cache.pop(frame_id)
+            return self.cache[frame_id]
+
+        if self._last_fid is not None and frame_id <= self._last_fid:
+            self.seek(frame_id)
 
         iterator = self._ensure_iterator()
         while True:
@@ -178,12 +188,13 @@ class PyAVBuffer:
             if fid is None:
                 continue
 
+            self._last_fid = fid
+            self._store_frame(fid, frame)
+
             if fid == frame_id:
                 return frame
-            else:
-                self.cache[fid] = frame
-                if len(self.cache) > self.max_size:
-                    self.cache.popitem(last=False)
+            if fid > frame_id:
+                return None
 
         return None
 
@@ -192,16 +203,13 @@ class PyAVBuffer:
         if frame_id in self.cache:
             return True
         self.seek(frame_id)
-        frame = self.decode(frame_id)
-        if frame is not None:
-            self.cache[frame_id] = frame
-            return True
-        return False
+        return self.decode(frame_id) is not None
 
     def release(self) -> None:
         """Clear cached frames and reset iterator."""
         self.cache.clear()
         self._iterator = None
+        self._last_fid = None
 
 
 class PyAVVideoSource(IFrameSource):

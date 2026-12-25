@@ -240,6 +240,91 @@ def test_pyav_buffer_caching_and_eviction(synthetic_video_path: Path):
     container.close()
 
 
+def test_pyav_source_seek_cached_then_read_next_does_not_fail(tmp_path: Path):
+    """Garante leitura sequencial sem falso positivo apos seek em frame ja cacheado."""
+    video_file = tmp_path / "long_gop.mp4"
+    container = av.open(str(video_file), mode="w")
+    stream = container.add_stream("libx264", rate=24)
+    stream.width = 64
+    stream.height = 48
+    stream.pix_fmt = "yuv420p"
+    stream.options = {"g": "25"}
+    for i in range(60):
+        img = np.full((48, 64, 3), i * 3, dtype=np.uint8)
+        frame = av.VideoFrame.from_ndarray(img, format="bgr24")
+        for packet in stream.encode(frame):
+            container.mux(packet)
+    for packet in stream.encode():
+        container.mux(packet)
+    container.close()
+
+    with PyAVVideoSource(video_file) as source:
+        source.seek(20)
+        ok20, _ = source.read()
+        source.seek(19)
+        ok19, _ = source.read()
+        ok20_again, frame20_again = source.read()
+
+    assert ok20 is True
+    assert ok19 is True
+    assert ok20_again is True
+    assert frame20_again is not None
+
+
+def test_pyav_buffer_decode_re_seeks_when_evicted_behind_iterator(
+    synthetic_video_path: Path,
+):
+    """Realiza re-seek quando frame solicitado foi removido do cache atras do iterador."""
+    container = av.open(str(synthetic_video_path))
+    stream = container.streams.video[0]
+    buffer = PyAVBuffer(container, stream, fps=24.0, max_size=5)
+
+    buffer.seek(10)
+    first = buffer.decode(10)
+    buffer.cache.pop(10)
+    recovered = buffer.decode(10)
+
+    assert first is not None
+    assert recovered is not None
+
+    buffer.release()
+    container.close()
+
+
+def test_pyav_buffer_decode_stops_early_when_frame_id_passed(synthetic_video_path: Path):
+    """Interrompe a decodificacao imediatamente ao ultrapassar o frame_id ausente."""
+    container = av.open(str(synthetic_video_path))
+    stream = container.streams.video[0]
+    buffer = PyAVBuffer(container, stream, fps=24.0, max_size=10)
+    buffer.seek(0)
+    first = buffer.decode(0)
+    yielded_fids: list[int] = []
+    original_iter = buffer._iterator
+    assert original_iter is not None
+
+    def tracking_iter():
+        for frame in original_iter:
+            fid = buffer._frame_id_of(frame)
+            assert fid is not None
+            if fid == 1:
+                continue
+            yielded_fids.append(fid)
+            yield frame
+
+    buffer._iterator = tracking_iter()
+    buffer._last_fid = None
+    missing = buffer.decode(1)
+    cached_next = buffer.decode(2)
+
+    assert first is not None
+    assert missing is None
+    assert cached_next is not None
+    assert yielded_fids == [2]
+
+    buffer.release()
+    container.close()
+
+
 AV1_SAMPLE_PATH = Path(
     "/mnt/Dados/Downloads/Animes/2026/1-winter-2026/Osananajimi to wa Love Comedy ni Naranai 04.mkv"
 )
