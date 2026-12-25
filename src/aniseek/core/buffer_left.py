@@ -165,6 +165,8 @@ class VideoBufferLeft(IVideoBuffer):
         Returns:
             bool
         """
+        if self.__mapping.empty():
+            return True
         if len(self.__mapping) <= 1 and self._buffer.empty():
             return True
         if isinstance(self.__frame_id, int):
@@ -178,6 +180,8 @@ class VideoBufferLeft(IVideoBuffer):
         Returns:
             bool
         """
+        if self.__mapping.empty():
+            return True
         if isinstance(self._set_frame, int):
             # Devemos considerar o caso especial, para saber mais, veja o método __calc_frame
             set_end_frame = self.__set_end_frame if self.__special_case is None else self.__special_case

@@ -487,6 +487,14 @@ class VideoReader(BaseVideoReader):
         return frame is not None, frame
 
     def set_frame(self, frame_id: int) -> None:
+        if (
+            self.is_reverse
+            and not self.mapping.empty()
+            and frame_id > self.mapping.frame_ids[-1]
+        ):
+            self.buf_left.set(frame_id)
+            self.buf_right.clear()
+            return
         self.servant.set(frame_id)
         self.master.set(frame_id)
 

@@ -357,3 +357,124 @@ def test_reader_proxy_start_raises_on_non_positive_limit(synthetic_cap):
     with pytest.raises(ValueError):
         proxy.start(limit=0)
     pool.close()
+
+
+class TruncatedVideoCapture(MyVideoCapture):
+    """VideoCapture sintetico com frame_count nominal maior que o EOF decodificavel."""
+
+    def __init__(self, nominal_count: int, true_count: int) -> None:
+        super().__init__(isopened=True, frame_count=nominal_count)
+        self.true_count = true_count
+
+    def read(self, image=None):
+        if self.index >= self.true_count:
+            return False, None
+        return super().read(image)
+
+    def grab(self) -> bool:
+        if self.index >= self.true_count:
+            return False
+        return super().grab()
+
+
+@pytest.fixture
+def truncated_cap(tmp_path, monkeypatch):
+    dummy_video = tmp_path / "truncated.mkv"
+    dummy_video.touch()
+    mock_cap = TruncatedVideoCapture(nominal_count=100, true_count=90)
+    monkeypatch.setattr(
+        "aniseek.core.sources.opencv.cv2.VideoCapture",
+        lambda _: mock_cap,
+    )
+    return OpenCVVideoSource(dummy_video, buffersize=10)
+
+
+def test_reader_pool_reverse_reader_syncs_after_start_eof_adjustment(truncated_cap):
+    """Sincroniza FrameSync do ReverseReader apos ajuste de EOF durante start(limit)."""
+    pool = ReaderPool(maxsize=100)
+    rev = pool.get_reader(ReverseReader, truncated_cap, buffersize=10)
+    rev.start(limit=15)
+    rev._reader.buffer._buffer.wait_task()
+
+    read_ids = []
+    for _ in range(5):
+        ret, frame = rev.read()
+        read_ids.append((ret, frame is not None, rev.frame_id))
+    pool.close()
+
+    assert read_ids == [
+        (True, True, 89),
+        (True, True, 88),
+        (True, True, 87),
+        (True, True, 86),
+        (True, True, 85),
+    ]
+
+
+def test_reader_pool_reverse_reader_syncs_on_cold_read_eof_adjustment(truncated_cap):
+    """Sincroniza FrameSync do ReverseReader quando o ajuste de EOF ocorre durante read."""
+    pool = ReaderPool(maxsize=100)
+    rev = pool.get_reader(ReverseReader, truncated_cap, buffersize=10)
+
+    read_ids = []
+    for _ in range(5):
+        ret, frame = rev.read()
+        read_ids.append((ret, frame is not None, rev.frame_id))
+    pool.close()
+
+    assert read_ids == [
+        (True, True, 89),
+        (True, True, 88),
+        (True, True, 87),
+        (True, True, 86),
+        (True, True, 85),
+    ]
+
+
+def test_reader_pool_forward_reader_completes_at_true_eof(truncated_cap):
+    """Encerra is_task_complete do ForwardReader no EOF real sem frames fantasmas no FrameSync."""
+    pool = ReaderPool(maxsize=100)
+    fwd = pool.get_reader(ForwardReader, truncated_cap, start=85, end=100, buffersize=10)
+
+    read_results = [(ret, fwd.frame_id) for ret, _ in fwd]
+    completed = fwd.is_task_complete
+    pool.close()
+
+    assert read_results == [(True, 85), (True, 86), (True, 87), (True, 88), (True, 89)]
+    assert completed is True
+
+
+def test_reader_pool_video_reader_reverse_syncs_after_eof_adjustment(truncated_cap):
+    """Sincroniza VideoReader em modo reverso no ReaderPool apos ajuste de EOF real."""
+    pool = ReaderPool(maxsize=100)
+    reader = pool.get_reader(
+        VideoReader,
+        truncated_cap,
+        direction=Direction.REVERSE,
+        buffersize=10,
+    )
+    reader.start(limit=10)
+    reader._reader.servant._buffer.wait_task()
+
+    ret1, frame1 = reader.read()
+    id1 = reader.frame_id
+    ret2, frame2 = reader.read()
+    id2 = reader.frame_id
+    pool.close()
+
+    assert (ret1, frame1 is not None, id1) == (True, True, 89)
+    assert (ret2, frame2 is not None, id2) == (True, True, 88)
+
+
+def test_reader_pool_slice_beyond_true_eof_completes_cleanly(truncated_cap):
+    """Finaliza is_task_complete sem erro quando o slice inteiro fica alem do EOF real."""
+    pool = ReaderPool(maxsize=50)
+    fwd = pool.get_reader(ForwardReader, truncated_cap, start=95, end=100, buffersize=10)
+
+    ret, frame = fwd.read()
+    completed = fwd.is_task_complete
+    pool.close()
+
+    assert ret is False
+    assert frame is None
+    assert completed is True

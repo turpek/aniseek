@@ -159,6 +159,8 @@ class VideoBufferRight(IVideoBuffer):
         Returns:
             bool
         """
+        if self.__mapping.empty():
+            return True
         if not self._buffer.empty():
             return self._buffer[-1] >= self.__mapping[-1]
         else:
