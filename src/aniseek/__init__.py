@@ -8,6 +8,7 @@ except PackageNotFoundError:
     __version__ = "0.3.0a5"
 
 from aniseek.config import config
+from aniseek.core.media_info import MediaInfo
 from aniseek.core.reader_pool import ReaderPool
 from aniseek.core.sources.pyav import PyAVFormat, PyAVVideoSource
 from aniseek.core.video_reader import (
@@ -30,6 +31,7 @@ __all__ = [
     "BaseVideoReader",
     "Direction",
     "ForwardReader",
+    "MediaInfo",
     "PyAVFormat",
     "PyAVVideoSource",
     "ReaderPool",

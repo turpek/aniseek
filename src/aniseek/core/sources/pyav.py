@@ -12,6 +12,7 @@ from numpy import ndarray
 
 from aniseek.core.interfaces.source import IFrameSource
 from aniseek.core.keyframes import extract_keyframe_indices
+from aniseek.core.media_info import MediaInfo, resolve_media_path
 
 
 class PyAVFormat(StrEnum):
@@ -217,7 +218,7 @@ class PyAVVideoSource(IFrameSource):
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | Path | MediaInfo,
         *,
         target_size: tuple[int, int] | None = None,
         interpolation: str = "FAST_BILINEAR",
@@ -231,7 +232,9 @@ class PyAVVideoSource(IFrameSource):
         skip_loop_filter: str | None = None,
         skip_frame: str | None = None,
     ) -> None:
-        self.path = Path(path)
+        self.path, self.media_info = resolve_media_path(path)
+        if self.media_info is not None:
+            self.media_info.sync_file_state()
         if not self.path.exists():
             raise RuntimeError(f"Could not open video file: {self.path}")
         if self.path.is_dir():
@@ -290,21 +293,35 @@ class PyAVVideoSource(IFrameSource):
         self._fps = float(fps) if fps is not None and fps > 0.0 else detected_fps
 
         if self._stream.frames > 0:
-            self._frame_count = self._stream.frames
+            nominal_count = self._stream.frames
         elif self._container.duration is not None and self._container.duration > 0:
-            self._frame_count = int(
+            nominal_count = int(
                 round((self._container.duration / 1_000_000.0) * self._fps)
             )
         elif self._stream.duration is not None and self._stream.duration > 0:
-            self._frame_count = int(
+            nominal_count = int(
                 round(float(self._stream.duration * self._stream.time_base) * self._fps)
             )
         else:
-            self._frame_count = 0
+            nominal_count = 0
 
         width = int(self._stream.width or 0)
         height = int(self._stream.height or 0)
         self._size = self.target_size if self.target_size is not None else (width, height)
+
+        if self.media_info is not None:
+            self._frame_count = (
+                self.media_info.true_frame_count
+                if self.media_info.true_frame_count is not None
+                else nominal_count
+            )
+            self.media_info.update(
+                nominal_frame_count=nominal_count,
+                fps=detected_fps if detected_fps > 0.0 else None,
+                size=(width, height),
+            )
+        else:
+            self._frame_count = nominal_count
 
         self.buffersize = max(1, buffersize)
         self._cursor = 0
@@ -329,7 +346,14 @@ class PyAVVideoSource(IFrameSource):
             list[int] | None: Sorted list of keyframe frame indices if available.
         """
         if self._keyframe_indices is None:
+            if self.media_info is not None:
+                cached = self.media_info.get_keyframes()
+                if cached is not None:
+                    self._keyframe_indices = cached
+                    return self._keyframe_indices
             self._keyframe_indices = extract_keyframe_indices(self.path, self._fps)
+            if self.media_info is not None and self._keyframe_indices is not None:
+                self.media_info.update(keyframes=self._keyframe_indices)
         return self._keyframe_indices
 
     @property
