@@ -231,6 +231,7 @@ class PyAVVideoSource(IFrameSource):
         thread_count: int = 0,
         skip_loop_filter: str | None = None,
         skip_frame: str | None = None,
+        cache_size: int | None = None,
     ) -> None:
         self.path, self.media_info = resolve_media_path(path)
         if self.media_info is not None:
@@ -325,11 +326,16 @@ class PyAVVideoSource(IFrameSource):
 
         self.buffersize = max(1, buffersize)
         self._cursor = 0
+        buffer_max_size = (
+            max(1, cache_size)
+            if cache_size is not None
+            else max(60, self.buffersize * 2)
+        )
         self._buffer = PyAVBuffer(
             self._container,
             self._stream,
             self._fps,
-            max_size=max(60, self.buffersize * 2),
+            max_size=buffer_max_size,
         )
 
         self._keyframe_indices: list[int] | None = None

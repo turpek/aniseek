@@ -194,6 +194,52 @@ def test_pyav_source_skip_frame(synthetic_video_path: Path):
     assert frame is not None
 
 
+@pytest.mark.parametrize(
+    ("buffersize", "cache_size", "expected_max_size"),
+    [
+        (30, None, 60),
+        (50, None, 100),
+        (30, 2, 2),
+        (30, 0, 1),
+        (30, -5, 1),
+        (30, 12, 12),
+    ],
+    ids=[
+        "default_min_60",
+        "default_double_buffersize",
+        "explicit_small",
+        "zero_clamped_to_one",
+        "negative_clamped_to_one",
+        "explicit_custom",
+    ],
+)
+def test_pyav_source_cache_size(
+    synthetic_video_path: Path,
+    buffersize: int,
+    cache_size: int | None,
+    expected_max_size: int,
+):
+    """Configura max_size do PyAVBuffer conforme cache_size mantendo fallback padrao."""
+    with PyAVVideoSource(
+        synthetic_video_path,
+        buffersize=buffersize,
+        cache_size=cache_size,
+    ) as source:
+        actual_max_size = source._buffer.max_size
+
+    assert actual_max_size == expected_max_size
+
+
+def test_pyav_source_cache_size_limits_cached_frames(synthetic_video_path: Path):
+    """Limita quantidade de av.VideoFrames retidos em memoria durante leitura sequencial."""
+    with PyAVVideoSource(synthetic_video_path, cache_size=2) as source:
+        results = [source.read()[0] for _ in range(8)]
+        cached_count = len(source._buffer.cache)
+
+    assert all(results)
+    assert cached_count == 2
+
+
 def test_pyav_source_integration_with_video_reader(synthetic_video_path: Path):
     """Valida integracao cooperativa bidirecional entre PyAVVideoSource e VideoReader."""
     source = PyAVVideoSource(synthetic_video_path)
