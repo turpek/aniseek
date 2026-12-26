@@ -130,12 +130,13 @@ with PyAVVideoSource(
 | `thread_count` | `int` | `0` | Quantidade de threads do codec (0 = detecção automática pelo FFmpeg). |
 | `skip_loop_filter` | `str \| None` | `None` | Desativa o filtro de deblocking na CPU (`"ALL"`, `"NONREF"`, `"BIDIR"`, `"NONKEY"`). Usar `"ALL"` acelera a decodificação em 25% a 35% com artefatos imperceptíveis em thumbnails. |
 | `skip_frame` | `str \| None` | `None` | Pula a decodificação de tipos de quadros (`"NONREF"` para descartar B-frames, `"NONKEY"` para manter apenas keyframes). Ideal para amostragem esparsa e fast-forward. |
+| `cache_size` | `int \| None` | `None` | Capacidade máxima de `av.VideoFrame`s nativos retidos no `PyAVBuffer` interno (mínimo `1`). Quando `None`, usa `max(60, buffersize * 2)`. Valores pequenos (ex.: `2`) reduzem drasticamente o uso de RAM em leitura sequencial ou geração de thumbnails. |
 
 #### Características e Diferenciais:
 - **Suporte Nativo a Codecs Modernos e 10-bit:** Decodifica com precisão **AV1 10-bit** (`yuv420p10le` via `libdav1d`), **HEVC/H.265** e perfis avançados de H.264 (Hi10P) onde o OpenCV frequentemente falha ou gera frames corrompidos.
 - **Redimensionamento Nativo em C (`target_size`):** Elimina a necessidade de chamadas subsequentes a `cv2.resize()` no código cliente, reduzindo dramaticamente a alocação de heap.
 - **Otimizações de Throughput (`skip_loop_filter` & `skip_frame`):** Permite desativar o filtro de deblocking para ganho de até 35% de FPS ou descartar quadros não-referenciais para processamento acelerado.
-- **Buffer FIFO com Memória Reduzida (`PyAVBuffer`):** Mantém um cache interno deslizante FIFO (`OrderedDict`) de frames decodificados pelo demuxer do FFmpeg, com consumo de heap extremamente baixo (~0.3 MB de pico).
+- **Buffer FIFO Configurável (`PyAVBuffer`):** Mantém um cache interno deslizante FIFO (`OrderedDict`) de `av.VideoFrame`s decodificados na resolução nativa; seu tamanho máximo pode ser controlado via `cache_size` (evitando retenção desnecessária de frames inteiros em RAM quando o consumidor opera em modo sequencial ou com `target_size`).
 - **Busca Binária Precisa para Fim de Vídeo (EOF):** Realiza verificação rápida pelo fim real da stream (`validate_frame_count` / `_find_true_frame_count`) através de busca binária em keyframes e sondagem de cauda, eliminando leituras inválidas causadas por metadados truncados do container.
 - **Implementação Estrita de `IFrameSource`:** Totalmente compatível como backend *drop-in* para `VideoReader`, `ForwardReader`, `ReverseReader` e `FrameViewer`. Zero métodos ou propriedades redundantes expostos na interface.
 
