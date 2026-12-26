@@ -1,6 +1,6 @@
 [project]
 name = "aniseek"
-version = "0.3.0a6"
+version = "0.3.0a7"
 description = "Motor inteligente para busca, navegação e leitura precisa de frames de vídeo"
 readme = "README.md"
 requires-python = ">=3.12"
